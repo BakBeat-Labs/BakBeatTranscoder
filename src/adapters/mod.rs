@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::AdapterError;
 use crate::graph::ExecutionNode;
+use crate::progress::EncodeProgressSample;
 
 /// Result of a successful encode operation — the facts needed to decide the
 /// output exists, is playable-shaped, and matches what was asked for. Not a
@@ -56,6 +57,20 @@ pub trait EncoderAdapter: Send + Sync {
     /// Encode one node. Receives fully resolved parameters.
     /// Must not modify the input file. Output directory will be created if absent.
     fn encode(&self, node: &ExecutionNode) -> Result<ArtifactInfo, AdapterError>;
+
+    /// Encode one node while optionally reporting intra-file progress.
+    ///
+    /// Adapters that do not implement progress keep the exact `encode` behavior.
+    /// Progress samples are informational only; the returned `ArtifactInfo` and
+    /// the caller's completion events remain authoritative.
+    fn encode_with_progress(
+        &self,
+        node: &ExecutionNode,
+        progress: Option<&mut dyn FnMut(EncodeProgressSample)>,
+    ) -> Result<ArtifactInfo, AdapterError> {
+        let _ = progress;
+        self.encode(node)
+    }
 }
 
 /// Build an `ArtifactInfo` by re-probing a freshly encoded output — cheap

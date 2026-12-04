@@ -18,13 +18,14 @@ use std::collections::HashMap;
 use crate::adapters::{ensure_parent, ArtifactInfo, EncoderAdapter};
 use crate::error::AdapterError;
 use crate::graph::{ExecutionGraph, ExecutionNode};
-use crate::progress::{Emitter, Event, Phase};
+use crate::progress::{Emitter, EncodeProgressSample, Event, Phase};
 use crate::resolver::ResolvedCapabilities;
 use crate::verifier::{artifact_still_valid, ArtifactRecord, ArtifactStatus, TranscodeManifest};
 
 fn encode_and_publish(
     adapter: &dyn EncoderAdapter,
     node: &ExecutionNode,
+    progress: Option<&mut dyn FnMut(EncodeProgressSample)>,
 ) -> Result<ArtifactInfo, AdapterError> {
     let output = &node.output_path;
     let name = output
@@ -52,7 +53,7 @@ fn encode_and_publish(
         .tempdir_in(parent)?;
     let mut staged = node.clone();
     staged.output_path = temp.path().join(name);
-    let mut artifact = adapter.encode(&staged)?;
+    let mut artifact = adapter.encode_with_progress(&staged, progress)?;
     fs::rename(&staged.output_path, output)?;
     artifact.output_path = output.clone();
     Ok(artifact)
@@ -95,7 +96,26 @@ pub fn execute_graph(
         })?;
 
         let encode_start = Instant::now();
-        let result = encode_and_publish(adapter.as_ref(), node);
+        let json_mode = emitter.is_json();
+        let result = {
+            let mut on_progress = |sample: EncodeProgressSample| {
+                emitter.emit(Event::EncodeProgress {
+                    current,
+                    total,
+                    file: node.input_path.to_string_lossy().into_owned(),
+                    processed_ms: sample.processed_ms,
+                    source_duration_ms: sample.source_duration_ms,
+                    percent: sample.percent,
+                    speed: sample.speed,
+                });
+            };
+            let progress: Option<&mut dyn FnMut(EncodeProgressSample)> = if json_mode {
+                Some(&mut on_progress)
+            } else {
+                None
+            };
+            encode_and_publish(adapter.as_ref(), node, progress)
+        };
         let elapsed_ms = encode_start.elapsed().as_millis() as u64;
 
         let record = match result {
@@ -268,7 +288,26 @@ pub fn resume_graph(
         })?;
 
         let encode_start = Instant::now();
-        let result = encode_and_publish(adapter.as_ref(), node);
+        let json_mode = emitter.is_json();
+        let result = {
+            let mut on_progress = |sample: EncodeProgressSample| {
+                emitter.emit(Event::EncodeProgress {
+                    current,
+                    total: encode_total,
+                    file: node.input_path.to_string_lossy().into_owned(),
+                    processed_ms: sample.processed_ms,
+                    source_duration_ms: sample.source_duration_ms,
+                    percent: sample.percent,
+                    speed: sample.speed,
+                });
+            };
+            let progress: Option<&mut dyn FnMut(EncodeProgressSample)> = if json_mode {
+                Some(&mut on_progress)
+            } else {
+                None
+            };
+            encode_and_publish(adapter.as_ref(), node, progress)
+        };
         let elapsed_ms = encode_start.elapsed().as_millis() as u64;
 
         let record = match result {

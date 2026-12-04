@@ -32,6 +32,22 @@ pub enum Phase {
     Encode,
 }
 
+/// One intra-file encode progress sample from an encoder adapter.
+///
+/// This is informational telemetry only. It never establishes that the BBT
+/// operation, or even the file encode, has completed successfully.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EncodeProgressSample {
+    /// Output media timestamp reported by the encoder, in milliseconds.
+    pub processed_ms: u64,
+    /// Plan-time source duration, when known.
+    pub source_duration_ms: Option<u64>,
+    /// Estimated percentage of the source timeline processed, when calculable.
+    pub percent: Option<f64>,
+    /// Encoder speed as a multiple of realtime, when reported.
+    pub speed: Option<f64>,
+}
+
 /// A single progress event. Serialized as a tagged JSON object.
 /// Every event is self-contained — no shared state required to interpret it.
 #[derive(Debug, Serialize)]
@@ -80,6 +96,25 @@ pub enum Event {
         total: usize,
         file: String,
         output: String,
+    },
+
+    /// Informational intra-file encode progress (encode phase only).
+    ///
+    /// `processed_ms` is the encoder's output media timestamp, not wall-clock
+    /// time. `percent` is an estimate derived from that timestamp and the
+    /// plan-time source duration; it is not proof that the operation finished.
+    /// `file_complete` remains the authoritative success signal.
+    EncodeProgress {
+        current: usize,
+        total: usize,
+        file: String,
+        processed_ms: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        source_duration_ms: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        percent: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        speed: Option<f64>,
     },
 
     /// A pipeline phase completed (possibly with some file failures).
@@ -143,6 +178,12 @@ impl Emitter {
             json_mode,
             bar: None,
         }
+    }
+
+    /// Whether this emitter is producing machine-readable NDJSON.
+    /// Intra-file encode progress is currently JSON-only.
+    pub fn is_json(&self) -> bool {
+        self.json_mode
     }
 
     pub fn emit(&mut self, event: Event) {
@@ -229,6 +270,9 @@ impl Emitter {
                     bar.set_message(filename(&file));
                 }
             }
+
+            // JSON-only telemetry. Human mode keeps the existing file bar.
+            Event::EncodeProgress { .. } => {}
 
             Event::PhaseComplete {
                 phase,

@@ -11,8 +11,10 @@
 //! Licensing note: calling FFmpeg as a subprocess does not create a derivative
 //! work under LGPL/GPL. Our MPL-2.0 code and FFmpeg remain separate programs.
 
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use tracing::{debug, trace};
 
@@ -20,6 +22,11 @@ use crate::adapters::{ensure_parent, probe_output, ArtifactInfo, EncoderAdapter}
 use crate::binaries;
 use crate::error::AdapterError;
 use crate::graph::{ExecutionNode, MediaType};
+use crate::progress::EncodeProgressSample;
+
+/// Ordinary progress publication interval. FFmpeg's default stats period is
+/// 0.5s; coalescing to ~1 Hz keeps NDJSON volume bounded for long movies.
+const PROGRESS_THROTTLE: Duration = Duration::from_secs(1);
 
 pub struct FfmpegAdapter {
     binary: PathBuf,
@@ -275,9 +282,63 @@ impl FfmpegAdapter {
         Ok(())
     }
 
+    /// Run FFmpeg with `-progress pipe:1`, draining stderr concurrently and
+    /// publishing parsed progress samples. The process lifecycle and failure
+    /// shape match `run_ffmpeg`.
+    fn run_ffmpeg_with_progress(
+        &self,
+        args: &[String],
+        path: &Path,
+        source_duration_ms: Option<u64>,
+        progress: &mut dyn FnMut(EncodeProgressSample),
+    ) -> Result<(), AdapterError> {
+        trace!(binary = ?self.binary, ?args, "running ffmpeg with progress");
+
+        let mut child = Command::new(&self.binary)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(AdapterError::Io)?;
+
+        let stderr_thread = child.stderr.take().map(|stderr| {
+            std::thread::spawn(move || {
+                let mut buf = String::new();
+                let _ = BufReader::new(stderr).read_to_string(&mut buf);
+                buf
+            })
+        });
+
+        let mut parser = FfmpegProgressParser::default();
+        if let Some(stdout) = child.stdout.take() {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if let Some(sample) = parser.push_line(&line, source_duration_ms) {
+                    progress(sample);
+                }
+            }
+        }
+
+        let status = child.wait().map_err(AdapterError::Io)?;
+        let stderr = stderr_thread
+            .map(|thread| thread.join().unwrap_or_default())
+            .unwrap_or_default();
+
+        if !status.success() {
+            debug!(stderr = %stderr, "ffmpeg failed");
+            return Err(AdapterError::EncodeFailed {
+                path: path.to_path_buf(),
+                stderr,
+            });
+        }
+
+        Ok(())
+    }
+
     fn encode_with_rebuilt_aac_timing(
         &self,
         node: &ExecutionNode,
+        progress: Option<&mut dyn FnMut(EncodeProgressSample)>,
     ) -> Result<ArtifactInfo, AdapterError> {
         let parent = node
             .output_path
@@ -293,7 +354,17 @@ impl FfmpegAdapter {
         let rebuilt_audio = temp_dir.path().join("rebuilt-audio.aac");
 
         let primary_args = self.build_args_with_output(node, &primary_output)?;
-        self.run_ffmpeg(&primary_args, &primary_output)?;
+        if let Some(progress) = progress {
+            let primary_args = with_progress_args(primary_args);
+            self.run_ffmpeg_with_progress(
+                &primary_args,
+                &primary_output,
+                source_duration_ms(node),
+                progress,
+            )?;
+        } else {
+            self.run_ffmpeg(&primary_args, &primary_output)?;
+        }
 
         let rebuild_audio_args =
             build_rebuild_aac_audio_args(node, &primary_output, &rebuilt_audio);
@@ -412,6 +483,24 @@ impl EncoderAdapter for FfmpegAdapter {
     }
 
     fn encode(&self, node: &ExecutionNode) -> Result<ArtifactInfo, AdapterError> {
+        self.encode_inner(node, None)
+    }
+
+    fn encode_with_progress(
+        &self,
+        node: &ExecutionNode,
+        progress: Option<&mut dyn FnMut(EncodeProgressSample)>,
+    ) -> Result<ArtifactInfo, AdapterError> {
+        self.encode_inner(node, progress)
+    }
+}
+
+impl FfmpegAdapter {
+    fn encode_inner(
+        &self,
+        node: &ExecutionNode,
+        progress: Option<&mut dyn FnMut(EncodeProgressSample)>,
+    ) -> Result<ArtifactInfo, AdapterError> {
         ensure_parent(&node.output_path)?;
 
         if crate::mp4_aac::is_protected_audiobook_path(&node.input_path) {
@@ -429,19 +518,169 @@ impl EncoderAdapter for FfmpegAdapter {
             });
         }
 
+        // Intra-file progress is a video feature. Audio-only paths keep their
+        // existing invocation and behavior exactly.
+        let progress = if node.params.media_type == MediaType::Video {
+            progress
+        } else {
+            None
+        };
+
         if audio_aac_output_needs_zero_priming(node) {
             return self.encode_zero_priming_aac_m4b(node);
         }
 
         if video_aac_output_needs_timing_rebuild(node) {
-            return self.encode_with_rebuilt_aac_timing(node);
+            return self.encode_with_rebuilt_aac_timing(node, progress);
         }
 
         let args = self.build_args(node)?;
-        self.run_ffmpeg(&args, &node.input_path)?;
+        if let Some(progress) = progress {
+            let args = with_progress_args(args);
+            self.run_ffmpeg_with_progress(
+                &args,
+                &node.input_path,
+                source_duration_ms(node),
+                progress,
+            )?;
+        } else {
+            self.run_ffmpeg(&args, &node.input_path)?;
+        }
 
         probe_output(&node.output_path)
     }
+}
+
+/// Insert `-progress pipe:1` immediately before the output path.
+/// `-progress` is a global FFmpeg option; keeping the output last preserves
+/// the existing argument shape.
+fn with_progress_args(mut args: Vec<String>) -> Vec<String> {
+    let output = args
+        .pop()
+        .expect("ffmpeg args always end with the output path");
+    args.extend(["-progress".to_string(), "pipe:1".to_string()]);
+    args.push(output);
+    args
+}
+
+fn source_duration_ms(node: &ExecutionNode) -> Option<u64> {
+    node.input
+        .duration_secs
+        .filter(|secs| secs.is_finite() && *secs > 0.0)
+        .map(|secs| (secs * 1000.0).round() as u64)
+}
+
+/// Parses FFmpeg's `-progress pipe:1` key/value blocks.
+///
+/// FFmpeg repeats all keys in each block and terminates the block with
+/// `progress=continue` or `progress=end`. `out_time_us` and `out_time_ms`
+/// are both microseconds despite the latter's name.
+#[derive(Debug, Default)]
+struct FfmpegProgressParser {
+    out_time_us: Option<u64>,
+    out_time_ms: Option<u64>,
+    speed: Option<f64>,
+    last_seen_ms: u64,
+    last_emit: Option<Instant>,
+}
+
+impl FfmpegProgressParser {
+    fn push_line(
+        &mut self,
+        line: &str,
+        source_duration_ms: Option<u64>,
+    ) -> Option<EncodeProgressSample> {
+        self.push_line_at(line, source_duration_ms, Instant::now())
+    }
+
+    fn push_line_at(
+        &mut self,
+        line: &str,
+        source_duration_ms: Option<u64>,
+        now: Instant,
+    ) -> Option<EncodeProgressSample> {
+        let line = line.trim();
+
+        if let Some(value) = line.strip_prefix("out_time_us=") {
+            self.out_time_us = parse_progress_u64(value);
+            return None;
+        }
+        if let Some(value) = line.strip_prefix("out_time_ms=") {
+            self.out_time_ms = parse_progress_u64(value);
+            return None;
+        }
+        if let Some(value) = line.strip_prefix("speed=") {
+            self.speed = parse_progress_speed(value);
+            return None;
+        }
+
+        if line == "progress=continue" || line == "progress=end" {
+            let is_end = line == "progress=end";
+            let sample = self.finish_block(source_duration_ms, is_end, now);
+            self.out_time_us = None;
+            self.out_time_ms = None;
+            self.speed = None;
+            return sample;
+        }
+
+        None
+    }
+
+    fn finish_block(
+        &mut self,
+        source_duration_ms: Option<u64>,
+        is_end: bool,
+        now: Instant,
+    ) -> Option<EncodeProgressSample> {
+        let processed_ms = self
+            .out_time_us
+            .or(self.out_time_ms)
+            .map(|micros| micros / 1000)?;
+
+        // Never let a stale or non-monotonic block move progress backwards,
+        // even if the previous block was coalesced away by throttling.
+        if processed_ms < self.last_seen_ms {
+            return None;
+        }
+        self.last_seen_ms = processed_ms;
+
+        let due = self
+            .last_emit
+            .map(|last| now.saturating_duration_since(last) >= PROGRESS_THROTTLE)
+            .unwrap_or(true);
+        if !due && !is_end {
+            return None;
+        }
+
+        self.last_emit = Some(now);
+
+        let percent = source_duration_ms
+            .filter(|duration| *duration > 0)
+            .map(|duration| {
+                let percent = processed_ms as f64 / duration as f64 * 100.0;
+                (percent.clamp(0.0, 100.0) * 10.0).round() / 10.0
+            });
+
+        Some(EncodeProgressSample {
+            processed_ms,
+            source_duration_ms,
+            percent,
+            speed: self.speed.filter(|speed| speed.is_finite() && *speed > 0.0),
+        })
+    }
+}
+
+fn parse_progress_u64(value: &str) -> Option<u64> {
+    value.trim().parse().ok()
+}
+
+fn parse_progress_speed(value: &str) -> Option<f64> {
+    let value = value.trim();
+    let value = value
+        .strip_suffix('x')
+        .or_else(|| value.strip_suffix('X'))?
+        .trim();
+    value.parse().ok()
 }
 
 fn video_aac_output_needs_timing_rebuild(node: &ExecutionNode) -> bool {
@@ -1083,6 +1322,277 @@ Encoders:
     fn codec_to_ffmpeg_refuses_aac_at() {
         assert!(codec_to_ffmpeg("aac_at").is_err());
         assert_eq!(codec_to_ffmpeg("aac").unwrap(), "aac");
+    }
+
+    fn progress_sample(
+        parser: &mut FfmpegProgressParser,
+        lines: &[&str],
+        source_duration_ms: Option<u64>,
+        now: Instant,
+    ) -> Option<EncodeProgressSample> {
+        let mut sample = None;
+        for line in lines {
+            sample = parser.push_line_at(line, source_duration_ms, now);
+        }
+        sample
+    }
+
+    #[test]
+    fn progress_args_are_inserted_before_output() {
+        let args = with_progress_args(vec![
+            "-y".to_string(),
+            "-i".to_string(),
+            "in.mp4".to_string(),
+            "out.mp4".to_string(),
+        ]);
+        assert_eq!(
+            args,
+            vec!["-y", "-i", "in.mp4", "-progress", "pipe:1", "out.mp4",]
+        );
+    }
+
+    #[test]
+    fn progress_parses_out_time_us_as_milliseconds() {
+        let mut parser = FfmpegProgressParser::default();
+        let sample = progress_sample(
+            &mut parser,
+            &["out_time_us=1500000", "speed=2.5x", "progress=continue"],
+            Some(10_000),
+            Instant::now(),
+        )
+        .expect("sample");
+        assert_eq!(sample.processed_ms, 1500);
+        assert_eq!(sample.source_duration_ms, Some(10_000));
+        assert_eq!(sample.percent, Some(15.0));
+        assert_eq!(sample.speed, Some(2.5));
+    }
+
+    #[test]
+    fn progress_falls_back_to_out_time_ms() {
+        let mut parser = FfmpegProgressParser::default();
+        let sample = progress_sample(
+            &mut parser,
+            &["out_time_ms=2500000", "progress=continue"],
+            None,
+            Instant::now(),
+        )
+        .expect("sample");
+        assert_eq!(sample.processed_ms, 2500);
+        assert_eq!(sample.source_duration_ms, None);
+        assert_eq!(sample.percent, None);
+    }
+
+    #[test]
+    fn progress_prefers_out_time_us_when_both_are_present() {
+        let mut parser = FfmpegProgressParser::default();
+        let sample = progress_sample(
+            &mut parser,
+            &[
+                "out_time_us=1000000",
+                "out_time_ms=999000",
+                "progress=continue",
+            ],
+            Some(10_000),
+            Instant::now(),
+        )
+        .expect("sample");
+        assert_eq!(sample.processed_ms, 1000);
+        assert_eq!(sample.percent, Some(10.0));
+    }
+
+    #[test]
+    fn progress_ignores_missing_and_na_timestamps() {
+        let mut parser = FfmpegProgressParser::default();
+        assert!(progress_sample(
+            &mut parser,
+            &["out_time_us=N/A", "out_time_ms=N/A", "progress=continue"],
+            Some(10_000),
+            Instant::now(),
+        )
+        .is_none());
+        assert!(
+            progress_sample(&mut parser, &["progress=end"], Some(10_000), Instant::now(),)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn progress_ignores_invalid_timestamps() {
+        let mut parser = FfmpegProgressParser::default();
+        assert!(progress_sample(
+            &mut parser,
+            &["out_time_us=abc", "out_time_ms=xyz", "progress=end"],
+            Some(10_000),
+            Instant::now(),
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn progress_parses_speed_and_ignores_na_or_zero() {
+        let mut parser = FfmpegProgressParser::default();
+        let sample = progress_sample(
+            &mut parser,
+            &["out_time_us=1000000", "speed=1.75x", "progress=continue"],
+            Some(10_000),
+            Instant::now(),
+        )
+        .expect("sample");
+        assert_eq!(sample.speed, Some(1.75));
+
+        let mut parser = FfmpegProgressParser::default();
+        let sample = progress_sample(
+            &mut parser,
+            &["out_time_us=1000000", "speed=N/A", "progress=continue"],
+            Some(10_000),
+            Instant::now(),
+        )
+        .expect("sample");
+        assert_eq!(sample.speed, None);
+
+        let mut parser = FfmpegProgressParser::default();
+        let sample = progress_sample(
+            &mut parser,
+            &["out_time_us=1000000", "speed=0.00x", "progress=continue"],
+            Some(10_000),
+            Instant::now(),
+        )
+        .expect("sample");
+        assert_eq!(sample.speed, None);
+    }
+
+    #[test]
+    fn progress_percent_is_absent_without_source_duration() {
+        let mut parser = FfmpegProgressParser::default();
+        let sample = progress_sample(
+            &mut parser,
+            &["out_time_us=1000000", "progress=continue"],
+            None,
+            Instant::now(),
+        )
+        .expect("sample");
+        assert_eq!(sample.percent, None);
+    }
+
+    #[test]
+    fn progress_percent_is_clamped_to_bounds() {
+        let mut parser = FfmpegProgressParser::default();
+        let sample = progress_sample(
+            &mut parser,
+            &["out_time_us=12000000", "progress=continue"],
+            Some(10_000),
+            Instant::now(),
+        )
+        .expect("sample");
+        assert_eq!(sample.percent, Some(100.0));
+
+        let mut parser = FfmpegProgressParser::default();
+        let sample = progress_sample(
+            &mut parser,
+            &["out_time_us=0", "progress=continue"],
+            Some(10_000),
+            Instant::now(),
+        )
+        .expect("sample");
+        assert_eq!(sample.percent, Some(0.0));
+    }
+
+    #[test]
+    fn progress_ignores_non_monotonic_timestamps() {
+        let mut parser = FfmpegProgressParser::default();
+        let start = Instant::now();
+        assert!(progress_sample(
+            &mut parser,
+            &["out_time_us=2000000", "progress=continue"],
+            Some(10_000),
+            start,
+        )
+        .is_some());
+        assert!(progress_sample(
+            &mut parser,
+            &["out_time_us=1000000", "progress=continue"],
+            Some(10_000),
+            start + Duration::from_secs(2),
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn progress_ignores_lower_timestamp_after_throttled_block() {
+        let mut parser = FfmpegProgressParser::default();
+        let start = Instant::now();
+        assert!(progress_sample(
+            &mut parser,
+            &["out_time_us=1000000", "progress=continue"],
+            Some(10_000),
+            start,
+        )
+        .is_some());
+        // This block is coalesced away, but its timestamp still raises the
+        // monotonic floor.
+        assert!(progress_sample(
+            &mut parser,
+            &["out_time_us=2000000", "progress=continue"],
+            Some(10_000),
+            start + Duration::from_millis(100),
+        )
+        .is_none());
+        assert!(progress_sample(
+            &mut parser,
+            &["out_time_us=1500000", "progress=continue"],
+            Some(10_000),
+            start + Duration::from_millis(1200),
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn progress_throttles_ordinary_samples() {
+        let mut parser = FfmpegProgressParser::default();
+        let start = Instant::now();
+        assert!(progress_sample(
+            &mut parser,
+            &["out_time_us=1000000", "progress=continue"],
+            Some(10_000),
+            start,
+        )
+        .is_some());
+        assert!(progress_sample(
+            &mut parser,
+            &["out_time_us=2000000", "progress=continue"],
+            Some(10_000),
+            start + Duration::from_millis(100),
+        )
+        .is_none());
+        assert!(progress_sample(
+            &mut parser,
+            &["out_time_us=3000000", "progress=continue"],
+            Some(10_000),
+            start + Duration::from_millis(1100),
+        )
+        .is_some());
+    }
+
+    #[test]
+    fn progress_publishes_final_sample_even_within_throttle() {
+        let mut parser = FfmpegProgressParser::default();
+        let start = Instant::now();
+        assert!(progress_sample(
+            &mut parser,
+            &["out_time_us=1000000", "progress=continue"],
+            Some(10_000),
+            start,
+        )
+        .is_some());
+        let final_sample = progress_sample(
+            &mut parser,
+            &["out_time_us=2000000", "progress=end"],
+            Some(10_000),
+            start + Duration::from_millis(100),
+        )
+        .expect("final sample");
+        assert_eq!(final_sample.processed_ms, 2000);
+        assert_eq!(final_sample.percent, Some(20.0));
     }
 }
 

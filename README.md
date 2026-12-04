@@ -189,6 +189,27 @@ With `--json`, stdout is newline-delimited JSON, one event per line:
 {"type":"complete","success":1,"failed":0,"total_elapsed_ms":900,"manifest":"out/manifest.json"}
 ```
 
+Video encodes additionally emit `encode_progress` between `encode_start` and
+`file_complete`:
+
+```json
+{"type":"encode_start","current":1,"total":1,"file":"movie.mkv","output":"out/movie.mp4"}
+{"type":"encode_progress","current":1,"total":1,"file":"movie.mkv","processed_ms":1640,"source_duration_ms":5000,"percent":32.8,"speed":3.22}
+{"type":"encode_progress","current":1,"total":1,"file":"movie.mkv","processed_ms":4920,"source_duration_ms":5000,"percent":98.4,"speed":7.08}
+{"type":"file_complete","phase":"encode","current":1,"total":1,"file":"movie.mkv","output":"out/movie.mp4","elapsed_ms":787}
+```
+
+`encode_progress` is informational:
+
+- `processed_ms` and `source_duration_ms` are milliseconds.
+- `percent` is an estimated encoding percentage derived from the encoder's
+  media timestamp and the plan-time source duration.
+- `speed` is the encoding speed multiplier (for example, `3.22` means 3.22×
+  realtime).
+- Unknown optional values are omitted.
+- Progress is currently video-only and emitted only in `--json` mode.
+- `file_complete` remains the authoritative successful completion event.
+
 ## Tool Boundary
 
 `bbt` calls external encoders such as FFmpeg, ffprobe, and atracdenc as
