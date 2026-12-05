@@ -477,6 +477,11 @@ fn legacy_manifest_without_measured_fields_deserializes() {
 
     let mut manifest_json =
         transcode_to_manifest(&tools, &source, &output, &manifest, &["--codec", "flac"]);
+    assert_eq!(manifest_json["verification_contract"], "measured_v1");
+    manifest_json
+        .as_object_mut()
+        .expect("manifest object")
+        .remove("verification_contract");
 
     let artifact = manifest_json["artifacts"][0]
         .as_object_mut()
@@ -487,6 +492,7 @@ fn legacy_manifest_without_measured_fields_deserializes() {
         "channels",
         "bits_per_sample",
         "bitrate_kbps",
+        "verification_scope",
     ] {
         artifact.remove(field);
     }

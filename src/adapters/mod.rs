@@ -86,12 +86,29 @@ pub trait EncoderAdapter: Send + Sync {
     }
 }
 
+/// Measure an artifact without a fallback. Verification uses this path so an
+/// unreadable required artifact cannot be mistaken for a successful one.
+pub(crate) fn measure_artifact(path: &std::path::Path) -> Result<ArtifactInfo, AdapterError> {
+    let size_bytes = std::fs::metadata(path)?.len();
+    if size_bytes == 0 {
+        return Err(AdapterError::EncodeFailed {
+            path: path.to_path_buf(),
+            stderr: "output file is empty".to_string(),
+        });
+    }
+
+    let info = crate::probe::probe_media(path).map_err(|error| AdapterError::DecodeFailed {
+        path: path.to_path_buf(),
+        stderr: error.to_string(),
+    })?;
+    Ok(artifact_info_from_media(path, size_bytes, &info))
+}
+
 /// Build an `ArtifactInfo` by re-probing a freshly encoded output — cheap
 /// header-level facts (container, codec, dimensions, duration), not a
-/// content hash. The hard bar is "exists and nonzero"; shape facts are
-/// best-effort on top of that, since some adapters (ATRAC's .aea/.oma) emit
-/// formats neither Symphonia nor ffprobe parse. A format bbt itself can't
-/// probe is not a failed encode.
+/// content hash. A format bbt itself can't probe (ATRAC's .aea/.oma) is
+/// represented by an unmeasured artifact; validation decides whether that is
+/// acceptable under the applicable contract.
 pub(crate) fn probe_output(path: &std::path::Path) -> Result<ArtifactInfo, AdapterError> {
     let size_bytes = std::fs::metadata(path)?.len();
     if size_bytes == 0 {
@@ -102,90 +119,100 @@ pub(crate) fn probe_output(path: &std::path::Path) -> Result<ArtifactInfo, Adapt
     }
 
     match crate::probe::probe_media(path) {
-        Ok(info) => {
-            let duration_ms = info.duration_secs().map(|d| (d * 1000.0).round() as u64);
-            let (
-                detected_container,
-                video_codec,
-                audio_codec,
-                width,
-                height,
-                sample_rate_hz,
-                channels,
-                bits_per_sample,
-                bitrate_kbps,
-                priming_samples,
-            ) = match &info {
-                crate::probe::MediaInfo::Audio(a) => (
-                    a.detected_container.clone(),
-                    None,
-                    Some(a.codec.clone()),
-                    None,
-                    None,
-                    a.sample_rate_hz,
-                    a.channels,
-                    a.bits_per_sample,
-                    a.bitrate_kbps,
-                    a.priming_samples,
-                ),
-                crate::probe::MediaInfo::Video(v) => {
-                    let audio = v.audio_streams.first();
-                    (
-                        v.detected_container.clone(),
-                        v.video_streams.first().map(|s| s.codec.clone()),
-                        audio.map(|s| s.codec.clone()),
-                        v.video_streams.first().map(|s| s.width),
-                        v.video_streams.first().map(|s| s.height),
-                        audio.and_then(|s| s.sample_rate_hz),
-                        audio.and_then(|s| s.channels),
-                        None,
-                        audio.and_then(|s| s.bitrate_kbps),
-                        None,
-                    )
-                }
-            };
-
-            Ok(ArtifactInfo {
-                output_path: path.to_path_buf(),
-                size_bytes,
-                duration_ms,
-                container: info.container().to_string(),
-                detected_container,
-                video_codec,
-                audio_codec,
-                width,
-                height,
-                sample_rate_hz,
-                channels,
-                bits_per_sample,
-                bitrate_kbps,
-                priming_samples,
-            })
-        }
+        Ok(info) => Ok(artifact_info_from_media(path, size_bytes, &info)),
         Err(e) => {
             tracing::debug!(path = ?path, error = %e, "post-encode probe skipped: format not parseable by bbt's probers");
-            let container = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or_default()
-                .to_string();
-            Ok(ArtifactInfo {
-                output_path: path.to_path_buf(),
-                size_bytes,
-                duration_ms: None,
-                container,
-                detected_container: None,
-                video_codec: None,
-                audio_codec: None,
-                width: None,
-                height: None,
-                sample_rate_hz: None,
-                channels: None,
-                bits_per_sample: None,
-                bitrate_kbps: None,
-                priming_samples: None,
-            })
+            Ok(unmeasured_artifact(path, size_bytes))
         }
+    }
+}
+
+fn artifact_info_from_media(
+    path: &std::path::Path,
+    size_bytes: u64,
+    info: &crate::probe::MediaInfo,
+) -> ArtifactInfo {
+    let duration_ms = info.duration_secs().map(|d| (d * 1000.0).round() as u64);
+    let (
+        detected_container,
+        video_codec,
+        audio_codec,
+        width,
+        height,
+        sample_rate_hz,
+        channels,
+        bits_per_sample,
+        bitrate_kbps,
+        priming_samples,
+    ) = match info {
+        crate::probe::MediaInfo::Audio(a) => (
+            a.detected_container.clone(),
+            None,
+            Some(a.codec.clone()),
+            None,
+            None,
+            a.sample_rate_hz,
+            a.channels,
+            a.bits_per_sample,
+            a.bitrate_kbps,
+            a.priming_samples,
+        ),
+        crate::probe::MediaInfo::Video(v) => {
+            let audio = v.audio_streams.first();
+            (
+                v.detected_container.clone(),
+                v.video_streams.first().map(|s| s.codec.clone()),
+                audio.map(|s| s.codec.clone()),
+                v.video_streams.first().map(|s| s.width),
+                v.video_streams.first().map(|s| s.height),
+                audio.and_then(|s| s.sample_rate_hz),
+                audio.and_then(|s| s.channels),
+                None,
+                audio.and_then(|s| s.bitrate_kbps),
+                None,
+            )
+        }
+    };
+
+    ArtifactInfo {
+        output_path: path.to_path_buf(),
+        size_bytes,
+        duration_ms,
+        container: info.container().to_string(),
+        detected_container,
+        video_codec,
+        audio_codec,
+        width,
+        height,
+        sample_rate_hz,
+        channels,
+        bits_per_sample,
+        bitrate_kbps,
+        priming_samples,
+    }
+}
+
+pub(crate) fn unmeasured_artifact(path: &std::path::Path, size_bytes: u64) -> ArtifactInfo {
+    let container = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_string();
+    ArtifactInfo {
+        output_path: path.to_path_buf(),
+        size_bytes,
+        duration_ms: None,
+        container,
+        detected_container: None,
+        video_codec: None,
+        audio_codec: None,
+        width: None,
+        height: None,
+        sample_rate_hz: None,
+        channels: None,
+        bits_per_sample: None,
+        bitrate_kbps: None,
+        priming_samples: None,
     }
 }
 

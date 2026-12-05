@@ -11,9 +11,14 @@
 //!
 //! bbt produces device-friendly derivatives, not archival copies. Artifact
 //! validity is judged the way a build system judges an artifact: does the
-//! output exist, is it playable-shaped (right container/codec/dimensions),
-//! and is its duration sane relative to the source — not "does its content
-//! hash match byte-for-byte". See `crate::graph::SourceFingerprint`.
+//! output exist, is it playable-shaped (right container/codec/rate/channels/
+//! dimensions), and is its duration sane relative to the source — not "does
+//! its content hash match byte-for-byte". See `crate::graph::SourceFingerprint`.
+//!
+//! Manifests created from measured properties declare
+//! `verification_contract = measured_v1`; older manifests without the marker
+//! use the preserved legacy contract. ATRAC records use an explicit
+//! `existence_only` scope because their output format is not probeable.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -23,15 +28,44 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::adapters::{measure_artifact, unmeasured_artifact, ArtifactInfo};
 use crate::error::BbtError;
-use crate::graph::{ExecutionGraph, ExecutionNode};
+use crate::graph::{ExecutionGraph, ExecutionNode, MediaType};
+use crate::mp4_aac::is_zero_priming_aac_m4b_target;
 use crate::probe::probe_media;
 
 pub const MANIFEST_SCHEMA_VERSION: &str = "2.0";
 
+/// Verification rules in force for a manifest.
+///
+/// Slice 1 and older manifests have no marker and use the legacy contract.
+/// Manifests created by the measured-property verifier always set `MeasuredV1`
+/// explicitly; legacy status is never inferred from a missing measured field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum VerificationContract {
+    #[default]
+    Legacy,
+    MeasuredV1,
+}
+
+/// Per-artifact scope within a measured contract.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VerificationScope {
+    Full,
+    /// Intentionally limited contract for formats BBT cannot inspect (ATRAC).
+    /// Existence and nonzero size are checked; unmeasured properties are not
+    /// claimed as verified.
+    ExistenceOnly,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TranscodeManifest {
     pub schema_version: String,
+    /// Explicit verification contract. Missing on legacy manifests.
+    #[serde(default)]
+    pub verification_contract: VerificationContract,
     pub manifest_id: Uuid,
     pub completed_at: DateTime<Utc>,
     pub total_elapsed_ms: u64,
@@ -79,6 +113,10 @@ pub struct ArtifactRecord {
     pub bitrate_kbps: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub priming_samples: Option<u64>,
+    /// Verification scope for measured-contract manifests. Missing means
+    /// `Full` for new records and is ignored by the legacy contract.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification_scope: Option<VerificationScope>,
     pub encode_elapsed_ms: u64,
     pub verified_at: Option<DateTime<Utc>>,
     pub status: ArtifactStatus,
@@ -104,6 +142,24 @@ impl ArtifactStatus {
     }
 }
 
+impl ArtifactRecord {
+    pub(crate) fn apply_measurement(&mut self, info: &ArtifactInfo) {
+        self.size_bytes = info.size_bytes;
+        self.duration_ms = info.duration_ms;
+        self.container = info.container.clone();
+        self.detected_container = info.detected_container.clone();
+        self.video_codec = info.video_codec.clone();
+        self.audio_codec = info.audio_codec.clone();
+        self.width = info.width;
+        self.height = info.height;
+        self.sample_rate_hz = info.sample_rate_hz;
+        self.channels = info.channels;
+        self.bits_per_sample = info.bits_per_sample;
+        self.bitrate_kbps = info.bitrate_kbps;
+        self.priming_samples = info.priming_samples;
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VerificationResult {
     pub node_id: Uuid,
@@ -124,7 +180,8 @@ pub enum VerificationStatus {
     Unreadable {
         error: String,
     },
-    /// Container/codec/dimensions drifted from what was recorded at encode time.
+    /// Container, codec, audio properties, dimensions, priming, or a required
+    /// measurement did not match the output contract.
     ShapeMismatch {
         detail: String,
     },
@@ -139,6 +196,29 @@ pub enum VerificationStatus {
     CarriedForward,
 }
 
+impl VerificationStatus {
+    pub fn is_success(&self) -> bool {
+        matches!(self, Self::Ok | Self::CarriedForward)
+    }
+
+    pub(crate) fn failure_message(&self) -> String {
+        match self {
+            Self::Ok | Self::CarriedForward => "verified".to_string(),
+            Self::Missing => "artifact is missing".to_string(),
+            Self::Empty => "artifact is empty".to_string(),
+            Self::Unreadable { error } => format!("artifact is unreadable: {error}"),
+            Self::ShapeMismatch { detail } => format!("shape mismatch: {detail}"),
+            Self::DurationMismatch {
+                expected_secs,
+                actual_secs,
+            } => {
+                format!("duration mismatch: expected {expected_secs:.3}s, found {actual_secs:.3}s")
+            }
+            Self::OriginallyFailed { error } => format!("artifact originally failed: {error}"),
+        }
+    }
+}
+
 impl TranscodeManifest {
     pub fn new(
         graph: ExecutionGraph,
@@ -149,6 +229,7 @@ impl TranscodeManifest {
     ) -> Self {
         Self {
             schema_version: MANIFEST_SCHEMA_VERSION.to_string(),
+            verification_contract: VerificationContract::MeasuredV1,
             manifest_id: Uuid::new_v4(),
             completed_at: Utc::now(),
             total_elapsed_ms,
@@ -172,6 +253,7 @@ impl TranscodeManifest {
     ) -> Self {
         Self {
             schema_version: MANIFEST_SCHEMA_VERSION.to_string(),
+            verification_contract: VerificationContract::MeasuredV1,
             manifest_id: Uuid::new_v4(),
             completed_at: Utc::now(),
             total_elapsed_ms,
@@ -205,8 +287,7 @@ impl TranscodeManifest {
         })
     }
 
-    /// Re-verify all artifacts: existence, shape, and duration sanity against
-    /// the source facts recorded in the graph at plan time.
+    /// Re-verify all artifacts using the contract recorded for this manifest.
     pub fn verify(&self) -> Vec<VerificationResult> {
         let nodes: HashMap<Uuid, &ExecutionNode> =
             self.graph.nodes.iter().map(|n| (n.id, n)).collect();
@@ -214,6 +295,7 @@ impl TranscodeManifest {
         self.artifacts
             .iter()
             .map(|record| {
+                let contract = self.verification_contract;
                 let status = match &record.status {
                     ArtifactStatus::Failed { error } => VerificationStatus::OriginallyFailed {
                         error: error.clone(),
@@ -222,14 +304,16 @@ impl TranscodeManifest {
                         error: "skipped".to_string(),
                     },
                     ArtifactStatus::CarriedForward { .. } => {
-                        if artifact_still_valid(record) {
+                        let checked =
+                            validate_record(record, nodes.get(&record.node_id).copied(), contract);
+                        if checked.is_success() {
                             VerificationStatus::CarriedForward
                         } else {
-                            VerificationStatus::Missing
+                            checked
                         }
                     }
                     ArtifactStatus::Success => {
-                        check_artifact(record, nodes.get(&record.node_id).copied())
+                        validate_record(record, nodes.get(&record.node_id).copied(), contract)
                     }
                 };
                 VerificationResult {
@@ -242,21 +326,369 @@ impl TranscodeManifest {
     }
 }
 
-/// Whether a previously successful artifact still looks usable on disk:
-/// exists, nonzero, and (best-effort) still probes to the recorded shape.
-/// Any doubt → false → the caller re-encodes rather than trusting a maybe.
-pub fn artifact_still_valid(record: &ArtifactRecord) -> bool {
-    let Ok(meta) = std::fs::metadata(&record.output_path) else {
-        return false;
+pub(crate) fn verification_scope_for_node(node: &ExecutionNode) -> VerificationScope {
+    if is_atrac_codec(&node.params.audio_codec) {
+        VerificationScope::ExistenceOnly
+    } else {
+        VerificationScope::Full
+    }
+}
+
+pub(crate) fn validate_artifact_info(
+    node: &ExecutionNode,
+    artifact: &ArtifactInfo,
+    scope: VerificationScope,
+    expected_bits_per_sample: Option<u32>,
+) -> VerificationStatus {
+    if artifact.size_bytes == 0 {
+        return VerificationStatus::Empty;
+    }
+    if scope == VerificationScope::ExistenceOnly {
+        return VerificationStatus::Ok;
+    }
+    compare_measured_artifact(node, artifact, expected_bits_per_sample)
+}
+
+fn validate_record(
+    record: &ArtifactRecord,
+    node: Option<&ExecutionNode>,
+    contract: VerificationContract,
+) -> VerificationStatus {
+    match contract {
+        VerificationContract::Legacy => check_artifact_legacy(record, node),
+        VerificationContract::MeasuredV1 => {
+            let Some(node) = node else {
+                return VerificationStatus::Unreadable {
+                    error: "graph node is missing from the manifest".to_string(),
+                };
+            };
+            let scope = record.verification_scope.unwrap_or(VerificationScope::Full);
+            validate_record_path(record, node, scope)
+        }
+    }
+}
+
+fn validate_record_path(
+    record: &ArtifactRecord,
+    node: &ExecutionNode,
+    scope: VerificationScope,
+) -> VerificationStatus {
+    match validate_artifact_path(node, &record.output_path, scope) {
+        Ok(_) => VerificationStatus::Ok,
+        Err(status) => status,
+    }
+}
+
+/// Measure and validate an artifact path under the measured contract.
+pub(crate) fn validate_artifact_path(
+    node: &ExecutionNode,
+    path: &Path,
+    scope: VerificationScope,
+) -> Result<ArtifactInfo, VerificationStatus> {
+    let meta = match std::fs::metadata(path) {
+        Ok(meta) => meta,
+        Err(_) => return Err(VerificationStatus::Missing),
     };
     if meta.len() == 0 {
-        return false;
+        return Err(VerificationStatus::Empty);
     }
-    match probe_media(&record.output_path) {
-        Ok(probed) => probed.container().eq_ignore_ascii_case(&record.container),
-        // Unparseable by bbt's own probers (e.g. ATRAC) isn't itself a failure —
-        // fall back to "exists and nonzero", which is all we recorded for it originally.
-        Err(_) => record.video_codec.is_none() && record.audio_codec.is_none(),
+    if scope == VerificationScope::ExistenceOnly {
+        return Ok(unmeasured_artifact(path, meta.len()));
+    }
+
+    let artifact = match measure_artifact(path) {
+        Ok(artifact) => artifact,
+        Err(error) => {
+            return Err(VerificationStatus::Unreadable {
+                error: error.to_string(),
+            })
+        }
+    };
+    let status = validate_artifact_info(node, &artifact, scope, None);
+    if status.is_success() {
+        Ok(artifact)
+    } else {
+        Err(status)
+    }
+}
+
+fn compare_measured_artifact(
+    node: &ExecutionNode,
+    artifact: &ArtifactInfo,
+    expected_bits_per_sample: Option<u32>,
+) -> VerificationStatus {
+    let params = &node.params;
+
+    let Some(actual_container) = artifact.detected_container.as_deref() else {
+        return VerificationStatus::ShapeMismatch {
+            detail: "detected container: required measurement unavailable".to_string(),
+        };
+    };
+    if !container_matches(&params.container, &params.extension, actual_container) {
+        return VerificationStatus::ShapeMismatch {
+            detail: format!(
+                "container: expected {} (extension {}), detected {actual_container}",
+                params.container, params.extension
+            ),
+        };
+    }
+
+    if let Some(expected_video_codec) = &params.video_codec {
+        let Some(actual_video_codec) = artifact.video_codec.as_deref() else {
+            return VerificationStatus::ShapeMismatch {
+                detail: "video codec: required measurement unavailable".to_string(),
+            };
+        };
+        if !video_codec_matches(expected_video_codec, actual_video_codec) {
+            return VerificationStatus::ShapeMismatch {
+                detail: format!(
+                    "video codec: expected {expected_video_codec}, found {actual_video_codec}"
+                ),
+            };
+        }
+    }
+
+    // Audio is mandatory for audio-only outputs. Video mappings use an
+    // optional audio stream (`0:a:0?`), so only verify audio when present.
+    let audio_expected = params.media_type == MediaType::Audio || artifact.audio_codec.is_some();
+    if audio_expected {
+        let Some(actual_audio_codec) = artifact.audio_codec.as_deref() else {
+            return VerificationStatus::ShapeMismatch {
+                detail: "audio codec: required measurement unavailable".to_string(),
+            };
+        };
+        if !audio_codec_matches(&params.audio_codec, actual_audio_codec) {
+            return VerificationStatus::ShapeMismatch {
+                detail: format!(
+                    "audio codec: expected {}, found {actual_audio_codec}",
+                    params.audio_codec
+                ),
+            };
+        }
+
+        match artifact.sample_rate_hz {
+            Some(actual) if actual == params.sample_rate_hz => {}
+            Some(actual) => {
+                return VerificationStatus::ShapeMismatch {
+                    detail: format!(
+                        "sample rate: expected {} Hz, found {actual} Hz",
+                        params.sample_rate_hz
+                    ),
+                }
+            }
+            None => {
+                return VerificationStatus::ShapeMismatch {
+                    detail: "sample rate: required measurement unavailable".to_string(),
+                }
+            }
+        }
+
+        match artifact.channels {
+            Some(actual) if actual == params.channels => {}
+            Some(actual) => {
+                return VerificationStatus::ShapeMismatch {
+                    detail: format!("channels: expected {}, found {actual}", params.channels),
+                }
+            }
+            None => {
+                return VerificationStatus::ShapeMismatch {
+                    detail: "channels: required measurement unavailable".to_string(),
+                }
+            }
+        }
+
+        if let Some(expected_bits) = expected_bits_per_sample {
+            if !integer_bit_depth_applicable(&params.audio_codec) {
+                return VerificationStatus::ShapeMismatch {
+                    detail: format!(
+                        "bits per sample: expectation is not applicable to codec {}",
+                        params.audio_codec
+                    ),
+                };
+            }
+            match artifact.bits_per_sample {
+                Some(actual) if actual == expected_bits => {}
+                Some(actual) => {
+                    return VerificationStatus::ShapeMismatch {
+                        detail: format!(
+                            "bits per sample: expected {expected_bits}, found {actual}"
+                        ),
+                    }
+                }
+                None => {
+                    return VerificationStatus::ShapeMismatch {
+                        detail: "bits per sample: required measurement unavailable".to_string(),
+                    }
+                }
+            }
+        }
+    }
+
+    if params.media_type == MediaType::Video
+        && params.video_filter.is_none()
+        && params.width.is_some()
+        && params.height.is_some()
+    {
+        let expected = (params.width.unwrap(), params.height.unwrap());
+        match artifact.width.zip(artifact.height) {
+            Some(actual) if actual == expected => {}
+            Some((width, height)) => {
+                return VerificationStatus::ShapeMismatch {
+                    detail: format!(
+                        "dimensions: expected {}x{}, found {width}x{height}",
+                        expected.0, expected.1
+                    ),
+                }
+            }
+            None => {
+                return VerificationStatus::ShapeMismatch {
+                    detail: "dimensions: required measurement unavailable".to_string(),
+                }
+            }
+        }
+    }
+
+    if let Some(expected_secs) = node.input.duration_secs {
+        let Some(actual_ms) = artifact.duration_ms else {
+            return VerificationStatus::ShapeMismatch {
+                detail: "duration: required measurement unavailable".to_string(),
+            };
+        };
+        let actual_secs = actual_ms as f64 / 1000.0;
+        let tolerance = duration_tolerance_secs(expected_secs);
+        if (actual_secs - expected_secs).abs() > tolerance {
+            return VerificationStatus::DurationMismatch {
+                expected_secs,
+                actual_secs,
+            };
+        }
+    }
+
+    if is_zero_priming_aac_m4b_target(
+        params.media_type == MediaType::Audio,
+        &params.audio_codec,
+        &params.container,
+        &params.extension,
+        params.aac_priming,
+    ) {
+        match artifact.priming_samples {
+            Some(0) => {}
+            Some(actual) => {
+                return VerificationStatus::ShapeMismatch {
+                    detail: format!("priming: expected 0 samples, found {actual}"),
+                }
+            }
+            None => {
+                return VerificationStatus::ShapeMismatch {
+                    detail: "priming: required measurement unavailable".to_string(),
+                }
+            }
+        }
+    }
+
+    VerificationStatus::Ok
+}
+
+fn is_atrac_codec(codec: &str) -> bool {
+    matches!(
+        codec.to_ascii_lowercase().as_str(),
+        "atrac1" | "atrac3" | "atrac3p"
+    )
+}
+
+fn integer_bit_depth_applicable(codec: &str) -> bool {
+    matches!(
+        codec.to_ascii_lowercase().as_str(),
+        "flac" | "alac" | "wav" | "pcm_s16le" | "pcm_s16be" | "pcm_s24le" | "pcm_s32le"
+    )
+}
+
+fn container_matches(container: &str, extension: &str, actual: &str) -> bool {
+    let container = container.to_ascii_lowercase();
+    let extension = extension.to_ascii_lowercase();
+    let actual = actual.to_ascii_lowercase();
+
+    // ISO-BMFF family, including audiobook/ipod and AAC-in-MP4 targets.
+    if matches!(
+        extension.as_str(),
+        "mp4" | "m4a" | "m4b" | "m4v" | "mov" | "3gp" | "3g2" | "f4v"
+    ) || matches!(
+        container.as_str(),
+        "mp4" | "m4a" | "m4b" | "m4v" | "mov" | "ipod" | "3gp" | "3g2" | "f4v"
+    ) {
+        return actual == "mp4";
+    }
+
+    match (container.as_str(), extension.as_str()) {
+        ("flac", _) => actual == "flac",
+        ("mp3", _) => actual == "mp3",
+        ("aac", _) => actual == "aac",
+        ("wma", _) | ("asf", _) | (_, "wma") | (_, "asf") => actual == "asf",
+        ("wav", _)
+        | ("pcm_s16le", _)
+        | ("pcm_s16be", _)
+        | ("pcm_s24le", _)
+        | ("pcm_s32le", _)
+        | ("pcm_f32le", _)
+        | (_, "wav") => actual == "wav",
+        ("ogg", _) | ("vorbis", _) | ("opus", _) | (_, "ogg") | (_, "oga") | (_, "ogv") => {
+            actual == "ogg"
+        }
+        ("aiff", _) | ("aif", _) | (_, "aiff") | (_, "aif") => actual == "aiff",
+        ("avi", _) | (_, "avi") => actual == "avi",
+        ("mkv", _) | ("webm", _) | ("matroska", _) | (_, "mkv") | (_, "webm") => {
+            actual == "matroska"
+        }
+        ("flv", _) | (_, "flv") => actual == "flv",
+        ("ts", _) | ("mts", _) | ("m2ts", _) | (_, "ts") | (_, "mts") | (_, "m2ts") => {
+            actual == "mpegts"
+        }
+        ("mpeg", _)
+        | ("mpg", _)
+        | ("m2v", _)
+        | ("vob", _)
+        | (_, "mpeg")
+        | (_, "mpg")
+        | (_, "m2v")
+        | (_, "vob") => actual == "mpeg",
+        // Unknown requested containers must match exactly. No permissive
+        // family or substring comparison is applied.
+        _ => actual == container || actual == extension,
+    }
+}
+
+fn audio_codec_matches(expected: &str, actual: &str) -> bool {
+    let expected = expected.to_ascii_lowercase();
+    let actual = actual.to_ascii_lowercase();
+    match expected.as_str() {
+        "mp3" => actual == "mp3",
+        "aac" => actual == "aac",
+        "flac" => actual == "flac",
+        "vorbis" => actual == "vorbis",
+        "opus" => actual == "opus",
+        "wma" => actual == "wmav2",
+        "alac" => actual == "alac",
+        "wav" => actual == "pcm_s16le",
+        "pcm_s16le" | "pcm_s16be" | "pcm_s24le" | "pcm_s32le" | "pcm_f32le" | "adpcm_ima_amv" => {
+            actual == expected
+        }
+        _ => actual == expected,
+    }
+}
+
+fn video_codec_matches(expected: &str, actual: &str) -> bool {
+    let expected = expected.to_ascii_lowercase();
+    let actual = actual.to_ascii_lowercase();
+    match expected.as_str() {
+        "h264" | "avc" | "h264_avc" => actual == "h264",
+        "h265" | "hevc" => actual == "hevc",
+        "mpeg4" | "mpeg4_simple_profile" | "xvid" => actual == "mpeg4",
+        "mpeg2" => actual == "mpeg2video",
+        "avi_motion_jpeg" | "mjpeg" => actual == "mjpeg",
+        "vp8" => actual == "vp8",
+        "vp9" => actual == "vp9",
+        "av1" => actual == "av1",
+        _ => actual == expected,
     }
 }
 
@@ -267,7 +699,13 @@ fn duration_tolerance_secs(expected_secs: f64) -> f64 {
     (expected_secs * 0.05).max(2.0)
 }
 
-fn check_artifact(record: &ArtifactRecord, node: Option<&ExecutionNode>) -> VerificationStatus {
+/// Legacy contract: preserves the verification guarantees of manifests created
+/// before measured technical properties existed. New manifests do not use this
+/// path.
+fn check_artifact_legacy(
+    record: &ArtifactRecord,
+    node: Option<&ExecutionNode>,
+) -> VerificationStatus {
     let meta = match std::fs::metadata(&record.output_path) {
         Ok(m) => m,
         Err(_) => return VerificationStatus::Missing,
@@ -323,4 +761,237 @@ fn check_artifact(record: &ArtifactRecord, node: Option<&ExecutionNode>) -> Veri
     }
 
     VerificationStatus::Ok
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::graph::{EncodeParams, SourceFingerprint};
+    use std::collections::BTreeMap;
+
+    fn node(codec: &str, container: &str, extension: &str) -> ExecutionNode {
+        ExecutionNode {
+            id: Uuid::new_v4(),
+            sequence: 0,
+            input_path: "/tmp/input".into(),
+            input: SourceFingerprint {
+                size_bytes: 1,
+                modified_at: Utc::now(),
+                duration_secs: None,
+                codec_summary: "test".to_string(),
+            },
+            output_path: "/tmp/output".into(),
+            adapter: "ffmpeg".to_string(),
+            params: EncodeParams {
+                media_type: MediaType::Audio,
+                container: container.to_string(),
+                extension: extension.to_string(),
+                cbr: true,
+                audio_codec: codec.to_string(),
+                audio_bitrate_kbps: None,
+                sample_rate_hz: 44100,
+                channels: 2,
+                preserve_artwork: true,
+                video_codec: None,
+                video_bitrate_kbps: None,
+                width: None,
+                height: None,
+                frame_rate: None,
+                pixel_format: None,
+                video_filter: None,
+                video_profile: None,
+                video_level: None,
+                poster_artwork_path: None,
+                hwaccel: None,
+                movflags: None,
+                audio_block_size: None,
+                gapless_trim: None,
+                aac_priming: None,
+                extra: BTreeMap::new(),
+            },
+        }
+    }
+
+    fn artifact(
+        audio_codec: &str,
+        detected_container: &str,
+        bits_per_sample: Option<u32>,
+    ) -> ArtifactInfo {
+        ArtifactInfo {
+            output_path: "/tmp/output".into(),
+            size_bytes: 1,
+            duration_ms: Some(1000),
+            container: "test".to_string(),
+            detected_container: Some(detected_container.to_string()),
+            video_codec: None,
+            audio_codec: Some(audio_codec.to_string()),
+            width: None,
+            height: None,
+            sample_rate_hz: Some(44100),
+            channels: Some(2),
+            bits_per_sample,
+            bitrate_kbps: Some(128),
+            priming_samples: None,
+        }
+    }
+
+    #[test]
+    fn explicit_bit_depth_is_checked_only_for_integer_audio() {
+        let flac = node("flac", "flac", "flac");
+        let actual = artifact("flac", "flac", Some(16));
+        assert!(matches!(
+            validate_artifact_info(&flac, &actual, VerificationScope::Full, Some(24)),
+            VerificationStatus::ShapeMismatch { detail } if detail.contains("bits per sample")
+        ));
+        assert!(matches!(
+            validate_artifact_info(&flac, &actual, VerificationScope::Full, Some(16)),
+            VerificationStatus::Ok
+        ));
+        assert!(matches!(
+            validate_artifact_info(&flac, &actual, VerificationScope::Full, None),
+            VerificationStatus::Ok
+        ));
+
+        let mp3 = node("mp3", "mp3", "mp3");
+        let lossy = artifact("mp3", "mp3", None);
+        assert!(matches!(
+            validate_artifact_info(&mp3, &lossy, VerificationScope::Full, Some(16)),
+            VerificationStatus::ShapeMismatch { detail } if detail.contains("not applicable")
+        ));
+        assert!(matches!(
+            validate_artifact_info(&mp3, &lossy, VerificationScope::Full, None),
+            VerificationStatus::Ok
+        ));
+    }
+
+    #[test]
+    fn required_measurements_must_be_present() {
+        let flac = node("flac", "flac", "flac");
+        let mut actual = artifact("flac", "flac", Some(24));
+        actual.sample_rate_hz = None;
+        assert!(matches!(
+            validate_artifact_info(&flac, &actual, VerificationScope::Full, None),
+            VerificationStatus::ShapeMismatch { detail } if detail.contains("sample rate")
+        ));
+
+        let mut actual = artifact("flac", "flac", Some(24));
+        actual.detected_container = None;
+        assert!(matches!(
+            validate_artifact_info(&flac, &actual, VerificationScope::Full, None),
+            VerificationStatus::ShapeMismatch { detail } if detail.contains("detected container")
+        ));
+    }
+
+    #[test]
+    fn aliases_are_explicit_and_not_broad_fallbacks() {
+        let wma = node("wma", "asf", "wma");
+        let wma_actual = artifact("wmav2", "asf", None);
+        assert!(matches!(
+            validate_artifact_info(&wma, &wma_actual, VerificationScope::Full, None),
+            VerificationStatus::Ok
+        ));
+
+        let wav = node("wav", "wav", "wav");
+        let wav_actual = artifact("pcm_s16le", "wav", Some(16));
+        assert!(matches!(
+            validate_artifact_info(&wav, &wav_actual, VerificationScope::Full, None),
+            VerificationStatus::Ok
+        ));
+
+        let audiobook = node("aac", "ipod", "m4b");
+        let mut audiobook_actual = artifact("aac", "mp4", None);
+        audiobook_actual.priming_samples = Some(0);
+        assert!(matches!(
+            validate_artifact_info(&audiobook, &audiobook_actual, VerificationScope::Full, None),
+            VerificationStatus::Ok
+        ));
+
+        let flac = node("flac", "flac", "flac");
+        let mislabeled = artifact("mp3", "mp3", None);
+        assert!(matches!(
+            validate_artifact_info(&flac, &mislabeled, VerificationScope::Full, None),
+            VerificationStatus::ShapeMismatch { .. }
+        ));
+    }
+
+    #[test]
+    fn zero_priming_audiobook_requires_measured_zero() {
+        let mut audiobook = node("aac", "ipod", "m4b");
+        audiobook.params.audio_bitrate_kbps = Some(128);
+        let mut actual = artifact("aac", "mp4", None);
+        actual.priming_samples = Some(1024);
+        assert!(matches!(
+            validate_artifact_info(&audiobook, &actual, VerificationScope::Full, None),
+            VerificationStatus::ShapeMismatch { detail } if detail.contains("priming")
+        ));
+
+        actual.priming_samples = Some(0);
+        assert!(matches!(
+            validate_artifact_info(&audiobook, &actual, VerificationScope::Full, None),
+            VerificationStatus::Ok
+        ));
+    }
+
+    #[test]
+    fn atrac_uses_the_explicit_existence_only_scope() {
+        let atrac = node("atrac3", "oma", "oma");
+        assert_eq!(
+            verification_scope_for_node(&atrac),
+            VerificationScope::ExistenceOnly
+        );
+        let unmeasured = ArtifactInfo {
+            output_path: "/tmp/output".into(),
+            size_bytes: 1,
+            duration_ms: None,
+            container: "oma".to_string(),
+            detected_container: None,
+            video_codec: None,
+            audio_codec: None,
+            width: None,
+            height: None,
+            sample_rate_hz: None,
+            channels: None,
+            bits_per_sample: None,
+            bitrate_kbps: None,
+            priming_samples: None,
+        };
+        assert!(matches!(
+            validate_artifact_info(
+                &atrac,
+                &unmeasured,
+                verification_scope_for_node(&atrac),
+                None
+            ),
+            VerificationStatus::Ok
+        ));
+    }
+
+    #[test]
+    fn existence_only_scope_does_not_claim_property_verification() {
+        let flac = node("flac", "flac", "flac");
+        let unmeasured = ArtifactInfo {
+            output_path: "/tmp/output".into(),
+            size_bytes: 1,
+            duration_ms: None,
+            container: "flac".to_string(),
+            detected_container: None,
+            video_codec: None,
+            audio_codec: None,
+            width: None,
+            height: None,
+            sample_rate_hz: None,
+            channels: None,
+            bits_per_sample: None,
+            bitrate_kbps: None,
+            priming_samples: None,
+        };
+        assert!(matches!(
+            validate_artifact_info(&flac, &unmeasured, VerificationScope::ExistenceOnly, None),
+            VerificationStatus::Ok
+        ));
+        assert!(matches!(
+            validate_artifact_info(&flac, &unmeasured, VerificationScope::Full, None),
+            VerificationStatus::ShapeMismatch { .. }
+        ));
+    }
 }

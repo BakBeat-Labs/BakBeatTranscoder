@@ -20,7 +20,10 @@ use crate::error::AdapterError;
 use crate::graph::{ExecutionGraph, ExecutionNode};
 use crate::progress::{Emitter, EncodeProgressSample, Event, Phase};
 use crate::resolver::ResolvedCapabilities;
-use crate::verifier::{artifact_still_valid, ArtifactRecord, ArtifactStatus, TranscodeManifest};
+use crate::verifier::{
+    validate_artifact_info, validate_artifact_path, verification_scope_for_node, ArtifactRecord,
+    ArtifactStatus, TranscodeManifest,
+};
 
 fn encode_and_publish(
     adapter: &dyn EncoderAdapter,
@@ -54,6 +57,19 @@ fn encode_and_publish(
     let mut staged = node.clone();
     staged.output_path = temp.path().join(name);
     let mut artifact = adapter.encode_with_progress(&staged, progress)?;
+
+    let scope = verification_scope_for_node(node);
+    let validation = validate_artifact_info(node, &artifact, scope, None);
+    if !validation.is_success() {
+        return Err(AdapterError::EncodeFailed {
+            path: output.clone(),
+            stderr: format!(
+                "artifact validation failed: {}",
+                validation.failure_message()
+            ),
+        });
+    }
+
     fs::rename(&staged.output_path, output)?;
     artifact.output_path = output.clone();
     Ok(artifact)
@@ -148,6 +164,7 @@ pub fn execute_graph(
                     bits_per_sample: info.bits_per_sample,
                     bitrate_kbps: info.bitrate_kbps,
                     priming_samples: info.priming_samples,
+                    verification_scope: Some(verification_scope_for_node(node)),
                     encode_elapsed_ms: elapsed_ms,
                     verified_at: Some(chrono::Utc::now()),
                     status: ArtifactStatus::Success,
@@ -191,6 +208,7 @@ pub fn execute_graph(
                     bits_per_sample: None,
                     bitrate_kbps: None,
                     priming_samples: None,
+                    verification_scope: None,
                     encode_elapsed_ms: elapsed_ms,
                     verified_at: None,
                     status: ArtifactStatus::Failed {
@@ -246,21 +264,25 @@ pub fn resume_graph(
     let mut needs_encode: Vec<_> = Vec::new();
 
     for node in &graph.nodes {
-        let prior_record = prior_artifacts.get(&node.id);
-        let is_valid = prior_record
-            .filter(|r| r.status.is_good())
-            .map(|r| artifact_still_valid(r) && node.input.still_matches(&node.input_path))
-            .unwrap_or(false);
-
-        if is_valid {
-            let record = (*prior_record.unwrap()).clone();
-            carry_forward.push(ArtifactRecord {
-                status: ArtifactStatus::CarriedForward {
-                    from_manifest_id: prior.manifest_id,
-                },
-                verified_at: Some(chrono::Utc::now()),
-                ..record
+        let validated = prior_artifacts
+            .get(&node.id)
+            .filter(|record| record.status.is_good())
+            .filter(|_| node.input.still_matches(&node.input_path))
+            .and_then(|record| {
+                let scope = verification_scope_for_node(node);
+                validate_artifact_path(node, &record.output_path, scope)
+                    .ok()
+                    .map(|info| ((*record).clone(), info, scope))
             });
+
+        if let Some((mut record, info, scope)) = validated {
+            record.apply_measurement(&info);
+            record.verification_scope = Some(scope);
+            record.status = ArtifactStatus::CarriedForward {
+                from_manifest_id: prior.manifest_id,
+            };
+            record.verified_at = Some(chrono::Utc::now());
+            carry_forward.push(record);
         } else {
             needs_encode.push(node);
         }
@@ -350,6 +372,7 @@ pub fn resume_graph(
                     bits_per_sample: info.bits_per_sample,
                     bitrate_kbps: info.bitrate_kbps,
                     priming_samples: info.priming_samples,
+                    verification_scope: Some(verification_scope_for_node(node)),
                     encode_elapsed_ms: elapsed_ms,
                     verified_at: Some(chrono::Utc::now()),
                     status: ArtifactStatus::Success,
@@ -393,6 +416,7 @@ pub fn resume_graph(
                     bits_per_sample: None,
                     bitrate_kbps: None,
                     priming_samples: None,
+                    verification_scope: None,
                     encode_elapsed_ms: elapsed_ms,
                     verified_at: None,
                     status: ArtifactStatus::Failed {

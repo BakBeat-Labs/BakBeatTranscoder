@@ -417,10 +417,7 @@ fn cmd_verify(args: cli::VerifyArgs, json: bool) -> Result<()> {
     let manifest = verifier::TranscodeManifest::load_from_file(&args.manifest)?;
     let results = manifest.verify();
 
-    let ok_count = results
-        .iter()
-        .filter(|r| matches!(&r.status, verifier::VerificationStatus::Ok))
-        .count();
+    let ok_count = results.iter().filter(|r| r.status.is_success()).count();
     let fail_count = results.len() - ok_count;
 
     if json {

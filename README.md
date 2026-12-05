@@ -161,6 +161,21 @@ Artifact records in `manifest.json` may additionally include measured
 copies of requested encoder parameters. Existing manifest fields and the schema
 version are unchanged; the new fields are optional.
 
+New manifests declare `verification_contract: "measured_v1"`. Verification
+compares measured container, codec, sample rate, and channel count against the
+resolved output parameters, plus existing duration and zero-priming
+requirements. Bit depth is accepted as an explicit expectation but no CLI
+request exists yet; bitrate remains informational. ATRAC uses an explicit
+`verification_scope: "existence_only"` because its output format is not
+probeable; that scope checks existence and nonzero size without claiming
+technical properties were verified.
+
+Manifests without a `verification_contract` marker are legacy manifests and
+retain the previous, weaker verification behavior. Legacy status is never
+inferred from a missing measured field. `verified_at` is set only after the
+applicable contract validates successfully. Valid carried-forward artifacts are
+revalidated and count as successful `bbt verify` results.
+
 ### `bbt audiobook-merge`
 
 Takes a folder of `.mp3` / `.m4a` chapter files (recursive), concatenates them
