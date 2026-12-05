@@ -240,6 +240,24 @@ jobs:
           cp "$BIN" dist/atracdenc
           chmod +x dist/atracdenc
 
+      # ── Distribution validation ────────────────────────────────────────────
+      # Validate before signing/notarization and before packaging/publication.
+      # The strict suite and packaged smoke both use the staged dist companion
+      # binaries; the packaged smoke uses the actual release-built dist/bbt.
+
+      - name: Strict distribution validation
+        env:
+          BBT_DISTRIBUTION_VALIDATION: "1"
+          BBT_FFMPEG_PATH: ${{ github.workspace }}/dist/ffmpeg
+          BBT_FFPROBE_PATH: ${{ github.workspace }}/dist/ffprobe
+          BBT_ATRACDENC_PATH: ${{ github.workspace }}/dist/atracdenc
+        run: |
+          export PATH="$PWD/dist:$PATH"
+          cargo test --locked -- --nocapture
+
+      - name: Packaged distribution smoke test
+        run: bash scripts/validate-distribution.sh dist
+
       # ── Code signing ───────────────────────────────────────────────────────
       #
       # macOS: Apple Developer ID signing + notarization.

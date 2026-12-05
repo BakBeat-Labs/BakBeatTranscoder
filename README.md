@@ -312,7 +312,9 @@ BBT_DISTRIBUTION_VALIDATION=1 \
 cargo test --locked -- --nocapture
 ```
 
-See `docs/testing/toolchain.md` for the full workflow. Media-related
+See `docs/testing/toolchain.md` for the full workflow and packaged-artifact
+smoke validation. Known audio validation limitations are recorded in
+`docs/known-issues/BBT-Audio-Validation-Limitations.md`. Media-related
 investigations must identify the toolchain and versions before presenting
 results.
 

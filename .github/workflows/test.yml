@@ -203,6 +203,24 @@ jobs:
           cp "$BIN" dist/atracdenc
           chmod +x dist/atracdenc
 
+      # ── Distribution validation ────────────────────────────────────────────
+      # Run after the production companion binaries are staged and before the
+      # archive is created. The strict suite uses dist/ffmpeg, dist/ffprobe,
+      # and dist/atracdenc for both fixtures and BBT subprocesses.
+
+      - name: Strict distribution validation
+        env:
+          BBT_DISTRIBUTION_VALIDATION: "1"
+          BBT_FFMPEG_PATH: ${{ github.workspace }}/dist/ffmpeg
+          BBT_FFPROBE_PATH: ${{ github.workspace }}/dist/ffprobe
+          BBT_ATRACDENC_PATH: ${{ github.workspace }}/dist/atracdenc
+        run: |
+          export PATH="$PWD/dist:$PATH"
+          cargo test --locked -- --nocapture
+
+      - name: Packaged distribution smoke test
+        run: bash scripts/validate-distribution.sh dist
+
       # ── Package ────────────────────────────────────────────────────────────
 
       - name: Package

@@ -133,9 +133,51 @@ BBT_ATRACDENC_PATH="$EMBEDDED_TOOLS/atracdenc" \
 cargo test --locked --test alac_transcode -- --nocapture
 ```
 
-## CI
+## CI distribution validation
 
-CI integration is intentionally deferred. Until the distribution-validation
-workflow binds these environment variables and runs `cargo test`, a green build
-workflow is not evidence that the distributed media toolchain passed the test
-suite.
+`test.yml`, `deploy.yml`, and `windows-build.yml` now run the strict suite after
+the production companion binaries are staged into `dist/` and before signing,
+packaging, upload, or publication:
+
+- the strict suite uses `dist/ffmpeg`, `dist/ffprobe`, and `dist/atracdenc`
+  through `BBT_*_PATH`;
+- fixture generation and BBT subprocesses use those same staged binaries;
+- `BBT_DISTRIBUTION_VALIDATION=1` makes missing tools or silent skips fatal;
+- the test helper prints paths, versions, hashes, source revision, and host;
+- a failing validation step prevents the later signing/package/release steps.
+
+The source-built BBT used by Cargo tests is `CARGO_BIN_EXE_bbt`, not an
+installed application binary.
+
+The `bbt-only-release.yml` workflow intentionally does not run this validation:
+it stages only the BBT binary and no companion media tools. A full
+`test.yml`/`deploy.yml` run is required when companion binaries change or when
+distribution-toolchain validation is required.
+
+## Packaged artifact smoke validation
+
+After the strict suite, the full workflows run the staged distribution
+executable itself:
+
+```bash
+bash scripts/validate-distribution.sh dist
+```
+
+Windows:
+
+```powershell
+pwsh -NoProfile -File scripts/validate-distribution.ps1 -Dist dist
+```
+
+The smoke check clears BBT environment overrides and validates:
+
+- executable-relative discovery through `bbt check`;
+- native audio probing;
+- ASF/WMA probing;
+- 24-bit to 16-bit FLAC preparation;
+- measured manifest properties;
+- standalone artifact verification.
+
+This is a small smoke check, not a second comprehensive test suite. It uses the
+release-built staged `bbt`; Cargo integration tests use the source-built test
+executable. The two are related but not claimed to be byte-identical.

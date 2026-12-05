@@ -5,6 +5,10 @@ name: Build, Sign, and Release bbt Only
 #
 # Tags use the `bbt-v*` prefix on purpose so this workflow does not trigger the
 # full bundled-tool release workflow, which listens for normal `v*.*.*` tags.
+#
+# This path intentionally does not run distribution-toolchain validation: it
+# stages no FFmpeg, ffprobe, or atracdenc binaries. Use test.yml or deploy.yml
+# when companion binaries change or when distribution validation is required.
 
 on:
   workflow_dispatch:

@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# Validate a staged BBT distribution directory.
+#
+# Usage: scripts/validate-distribution.sh [dist-dir]
+#
+# The directory must contain bbt, ffmpeg, ffprobe, and atracdenc beside each
+# other. BBT environment overrides are cleared so executable-relative
+# discovery is exercised.
+
+set -euo pipefail
+
+DIST="${1:-dist}"
+DIST="$(cd "$DIST" && pwd)"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+for tool in bbt ffmpeg ffprobe atracdenc; do
+    if [[ ! -x "$DIST/$tool" ]]; then
+        echo "missing executable: $DIST/$tool" >&2
+        exit 1
+    fi
+done
+
+# Prove executable-relative discovery, not ambient overrides.
+unset BBT_FFMPEG_PATH BBT_FFPROBE_PATH BBT_ATRACDENC_PATH BBT_ATRACENC_PATH
+
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/bbt-packaged-smoke.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+mkdir -p "$WORK/out"
+
+echo "=== packaged distribution smoke ==="
+echo "dist: $DIST"
+echo "host: $(uname -srm)"
+if command -v git >/dev/null 2>&1; then
+    echo "source revision: $(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo unavailable)"
+else
+    echo "source revision: unavailable"
+fi
+
+python3 - "$DIST" <<'PY'
+import hashlib
+import os
+import sys
+
+dist = sys.argv[1]
+for name in ("bbt", "ffmpeg", "ffprobe", "atracdenc"):
+    path = os.path.join(dist, name)
+    digest = hashlib.sha256(open(path, "rb").read()).hexdigest()
+    print(f"{name}: {path}")
+    print(f"{name} sha256: {digest}")
+PY
+
+"$DIST/bbt" --version
+"$DIST/ffmpeg" -hide_banner -version | sed -n '1,6p'
+"$DIST/ffprobe" -hide_banner -version | sed -n '1,2p'
+
+"$DIST/bbt" check --json > "$WORK/check.json"
+python3 - "$DIST" "$WORK/check.json" <<'PY'
+import json
+import os
+import sys
+
+dist = os.path.realpath(sys.argv[1])
+check = json.load(open(sys.argv[2]))
+for key, name in (("ffmpeg", "ffmpeg"), ("ffprobe", "ffprobe"), ("atracdenc", "atracdenc")):
+    entry = check.get(key, {})
+    if not entry.get("available"):
+        raise SystemExit(f"{key} is not available")
+    expected = os.path.join(dist, name)
+    actual = os.path.realpath(entry.get("path", ""))
+    if actual != os.path.realpath(expected):
+        raise SystemExit(f"{key} resolved to {actual}, expected {expected}")
+print("executable-relative discovery: ok")
+PY
+
+"$DIST/ffmpeg" -v error -y -f lavfi \
+    -i "sine=frequency=440:sample_rate=44100:duration=2" \
+    -ac 2 -sample_fmt s32 -bits_per_raw_sample 24 -c:a flac "$WORK/source.flac"
+"$DIST/ffmpeg" -v error -y -f lavfi \
+    -i "sine=frequency=440:sample_rate=44100:duration=2" \
+    -ac 2 -c:a wmav2 -b:a 128k "$WORK/source.wma"
+
+"$DIST/bbt" probe --json "$WORK/source.flac" > "$WORK/flac.json"
+"$DIST/bbt" probe --json "$WORK/source.wma" > "$WORK/wma.json"
+python3 - "$WORK/flac.json" "$WORK/wma.json" <<'PY'
+import json
+import sys
+
+flac = json.load(open(sys.argv[1]))
+assert flac["media_type"] == "audio", flac
+assert flac["detected_container"] == "flac", flac
+assert flac["codec"] == "flac", flac
+assert flac["bits_per_sample"] == 24, flac
+assert flac["sample_rate_hz"] == 44100, flac
+assert flac["channels"] == 2, flac
+
+wma = json.load(open(sys.argv[2]))
+assert wma["media_type"] == "audio", wma
+assert wma["detected_container"] == "asf", wma
+assert wma["codec"] == "wmav2", wma
+assert wma["sample_rate_hz"] == 44100, wma
+assert wma["channels"] == 2, wma
+print("native and ASF/WMA probing: ok")
+PY
+
+"$DIST/bbt" transcode "$WORK/source.flac" --no-skip --codec flac --bit-depth 16 \
+    --output "$WORK/out" --output-file "$WORK/out/prepared.flac" \
+    --manifest "$WORK/manifest.json" > "$WORK/transcode.ndjson"
+python3 - "$WORK/manifest.json" <<'PY'
+import json
+import sys
+
+manifest = json.load(open(sys.argv[1]))
+params = manifest["graph"]["nodes"][0]["params"]
+artifact = manifest["artifacts"][0]
+assert manifest["verification_contract"] == "measured_v1", manifest
+assert params["audio_bit_depth"] == 16, params
+assert artifact["status"]["type"] == "success", artifact
+assert artifact["detected_container"] == "flac", artifact
+assert artifact["bits_per_sample"] == 16, artifact
+assert artifact["sample_rate_hz"] == 44100, artifact
+assert artifact["channels"] == 2, artifact
+assert artifact["verified_at"], artifact
+print("24-bit to 16-bit preparation and measured manifest: ok")
+PY
+
+"$DIST/bbt" --json verify "$WORK/manifest.json" > "$WORK/verify.json"
+python3 - "$WORK/verify.json" <<'PY'
+import json
+import sys
+
+results = json.load(open(sys.argv[1]))
+status = results[0]["status"]
+assert status["type"] == "ok", status
+print("standalone verification: ok")
+PY
+
+echo "=== packaged distribution smoke passed ==="
