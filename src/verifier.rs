@@ -55,6 +55,10 @@ pub struct ArtifactRecord {
     pub size_bytes: u64,
     pub duration_ms: Option<u64>,
     pub container: String,
+    /// Container identity measured from the artifact content. Optional for
+    /// compatibility with manifests produced before this field existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detected_container: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub video_codec: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -63,6 +67,16 @@ pub struct ArtifactRecord {
     pub width: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub height: Option<u32>,
+    /// Measured audio properties from the artifact itself. Optional for
+    /// compatibility with manifests produced before these fields existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample_rate_hz: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channels: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bits_per_sample: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bitrate_kbps: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub priming_samples: Option<u64>,
     pub encode_elapsed_ms: u64,

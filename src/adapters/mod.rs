@@ -26,11 +26,24 @@ pub struct ArtifactInfo {
     pub size_bytes: u64,
     /// Duration probed from the output file, if available.
     pub duration_ms: Option<u64>,
+    /// Existing extension/container-derived value retained for compatibility.
     pub container: String,
+    /// Container identity measured from the artifact content.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detected_container: Option<String>,
     pub video_codec: Option<String>,
     pub audio_codec: Option<String>,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    /// Measured audio properties from the artifact itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample_rate_hz: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channels: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bits_per_sample: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bitrate_kbps: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub priming_samples: Option<u64>,
 }
@@ -91,17 +104,45 @@ pub(crate) fn probe_output(path: &std::path::Path) -> Result<ArtifactInfo, Adapt
     match crate::probe::probe_media(path) {
         Ok(info) => {
             let duration_ms = info.duration_secs().map(|d| (d * 1000.0).round() as u64);
-            let (video_codec, audio_codec, width, height, priming_samples) = match &info {
-                crate::probe::MediaInfo::Audio(a) => {
-                    (None, Some(a.codec.clone()), None, None, a.priming_samples)
-                }
-                crate::probe::MediaInfo::Video(v) => (
-                    v.video_streams.first().map(|s| s.codec.clone()),
-                    v.audio_streams.first().map(|s| s.codec.clone()),
-                    v.video_streams.first().map(|s| s.width),
-                    v.video_streams.first().map(|s| s.height),
+            let (
+                detected_container,
+                video_codec,
+                audio_codec,
+                width,
+                height,
+                sample_rate_hz,
+                channels,
+                bits_per_sample,
+                bitrate_kbps,
+                priming_samples,
+            ) = match &info {
+                crate::probe::MediaInfo::Audio(a) => (
+                    a.detected_container.clone(),
                     None,
+                    Some(a.codec.clone()),
+                    None,
+                    None,
+                    a.sample_rate_hz,
+                    a.channels,
+                    a.bits_per_sample,
+                    a.bitrate_kbps,
+                    a.priming_samples,
                 ),
+                crate::probe::MediaInfo::Video(v) => {
+                    let audio = v.audio_streams.first();
+                    (
+                        v.detected_container.clone(),
+                        v.video_streams.first().map(|s| s.codec.clone()),
+                        audio.map(|s| s.codec.clone()),
+                        v.video_streams.first().map(|s| s.width),
+                        v.video_streams.first().map(|s| s.height),
+                        audio.and_then(|s| s.sample_rate_hz),
+                        audio.and_then(|s| s.channels),
+                        None,
+                        audio.and_then(|s| s.bitrate_kbps),
+                        None,
+                    )
+                }
             };
 
             Ok(ArtifactInfo {
@@ -109,10 +150,15 @@ pub(crate) fn probe_output(path: &std::path::Path) -> Result<ArtifactInfo, Adapt
                 size_bytes,
                 duration_ms,
                 container: info.container().to_string(),
+                detected_container,
                 video_codec,
                 audio_codec,
                 width,
                 height,
+                sample_rate_hz,
+                channels,
+                bits_per_sample,
+                bitrate_kbps,
                 priming_samples,
             })
         }
@@ -128,10 +174,15 @@ pub(crate) fn probe_output(path: &std::path::Path) -> Result<ArtifactInfo, Adapt
                 size_bytes,
                 duration_ms: None,
                 container,
+                detected_container: None,
                 video_codec: None,
                 audio_codec: None,
                 width: None,
                 height: None,
+                sample_rate_hz: None,
+                channels: None,
+                bits_per_sample: None,
+                bitrate_kbps: None,
                 priming_samples: None,
             })
         }

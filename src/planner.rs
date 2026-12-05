@@ -314,6 +314,7 @@ mod tests {
         MediaInfo::Audio(AudioInfo {
             path: "/tmp/test.m4a".into(),
             container: "m4a".to_string(),
+            detected_container: Some("mp4".to_string()),
             codec: "aac".to_string(),
             sample_rate_hz: Some(44100),
             channels: Some(2),
@@ -386,6 +387,7 @@ mod tests {
         let source = MediaInfo::Audio(AudioInfo {
             path: "/tmp/test.flac".into(),
             container: "flac".to_string(),
+            detected_container: Some("flac".to_string()),
             codec: "flac".to_string(),
             sample_rate_hz: Some(44100),
             channels: Some(2),

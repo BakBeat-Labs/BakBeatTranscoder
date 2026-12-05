@@ -149,6 +149,18 @@ bbt probe "track.flac" --json
 bbt probe "movie.mp4" --json
 ```
 
+Audio probe output includes `detected_container`, measured from file content
+rather than the filename. The existing `container` field keeps its
+extension-derived meaning for consumer compatibility. ASF/WMA files are
+inspected through the existing ffprobe subprocess boundary; audio-only ASF is
+reported as audio, while ASF with real video streams is reported as video.
+
+Artifact records in `manifest.json` may additionally include measured
+`detected_container`, `sample_rate_hz`, `channels`, `bits_per_sample`, and
+`bitrate_kbps` values. These are measurements of the produced artifact, not
+copies of requested encoder parameters. Existing manifest fields and the schema
+version are unchanged; the new fields are optional.
+
 ### `bbt audiobook-merge`
 
 Takes a folder of `.mp3` / `.m4a` chapter files (recursive), concatenates them

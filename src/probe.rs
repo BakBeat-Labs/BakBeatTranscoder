@@ -15,6 +15,7 @@
 
 use std::collections::BTreeMap;
 use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -44,8 +45,14 @@ pub enum MediaInfo {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AudioInfo {
     pub path: PathBuf,
-    /// Container format from file extension (e.g. "flac", "mp3", "m4a")
+    /// Container format from file extension (e.g. "flac", "mp3", "m4a").
+    /// Kept for consumer compatibility; this is not content-derived identity.
     pub container: String,
+    /// Container identity detected from file content, independent of filename.
+    /// Values are normalized container families such as `flac`, `mp3`, `mp4`,
+    /// `wav`, `asf`, `ogg`, `aiff`, or `matroska`. `None` means unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detected_container: Option<String>,
     /// Codec string (e.g. "mp3", "aac", "flac", "vorbis", "alac", "pcm_s16le")
     pub codec: String,
     pub sample_rate_hz: Option<u32>,
@@ -78,8 +85,13 @@ pub struct AudioInfo {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VideoInfo {
     pub path: PathBuf,
-    /// Primary container format (e.g. "mp4", "mov", "mkv")
+    /// Primary container format from ffprobe (e.g. "mp4", "mov", "mkv").
+    /// Kept for consumer compatibility; use `detected_container` for a
+    /// normalized content-derived family.
     pub container: String,
+    /// Normalized container identity detected from the stream metadata.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detected_container: Option<String>,
     pub duration_secs: Option<f64>,
     pub video_streams: Vec<VideoStream>,
     pub audio_streams: Vec<AudioStream>,
@@ -264,8 +276,19 @@ fn requires_unverified_cbr(spec: &TranscodeSpec) -> bool {
 
 // ── Public entry point ────────────────────────────────────────────────────────
 
-/// Probe any media file, routing to Symphonia (audio) or ffprobe (video).
+/// Probe any media file.
+///
+/// Native audio formats remain on the Symphonia path. ASF/WMA is verified by
+/// content signature and delegated to the existing ffprobe subprocess boundary
+/// because Symphonia 0.5.5 has no ASF demuxer. All other video files retain the
+/// previous extension-routed ffprobe behavior.
 pub fn probe_media(path: &Path) -> Result<MediaInfo> {
+    let detected = detect_container(path);
+
+    if detected == Some("asf") {
+        return probe_asf_file(path);
+    }
+
     if is_video_extension(path) {
         probe_video_file(path).map(MediaInfo::Video)
     } else {
@@ -273,9 +296,111 @@ pub fn probe_media(path: &Path) -> Result<MediaInfo> {
     }
 }
 
+/// Detect a container family from file content.
+///
+/// This intentionally does not consult the filename extension. It supplies only
+/// container identity; Symphonia remains the technical/metadata authority for
+/// native formats, and ffprobe remains the authority for ASF/WMA.
+fn detect_container(path: &Path) -> Option<&'static str> {
+    const ASF_GUID: [u8; 16] = [
+        0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62, 0xce,
+        0x6c,
+    ];
+
+    let mut header = [0_u8; 64];
+    let mut file = File::open(path).ok()?;
+    let read = file.read(&mut header).ok()?;
+    let header = &header[..read];
+
+    if header.starts_with(b"ID3") {
+        return detect_id3_container(&mut file, header);
+    }
+
+    if header.starts_with(b"fLaC") {
+        return Some("flac");
+    }
+    if header.len() >= 16 && header[..16] == ASF_GUID {
+        return Some("asf");
+    }
+    if header.len() >= 12
+        && matches!(&header[..4], b"RIFF" | b"RF64" | b"BW64")
+        && &header[8..12] == b"WAVE"
+    {
+        return Some("wav");
+    }
+    if header.starts_with(b"OggS") {
+        return Some("ogg");
+    }
+    if header.len() >= 12 && &header[..4] == b"FORM" && matches!(&header[8..12], b"AIFF" | b"AIFC")
+    {
+        return Some("aiff");
+    }
+    if header.len() >= 8 && &header[4..8] == b"ftyp" {
+        return Some("mp4");
+    }
+    if header.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
+        return Some("matroska");
+    }
+    if is_mp3_frame_sync(header) {
+        return Some("mp3");
+    }
+    if is_adts_sync(header) {
+        return Some("aac");
+    }
+
+    None
+}
+
+fn detect_id3_container(file: &mut File, header: &[u8]) -> Option<&'static str> {
+    if header.len() < 10 {
+        return None;
+    }
+
+    // ID3v2 size is a 28-bit synchsafe integer. A v2.4 footer, when present,
+    // follows the tag payload.
+    let size = (u64::from(header[6] & 0x7f) << 21)
+        | (u64::from(header[7] & 0x7f) << 14)
+        | (u64::from(header[8] & 0x7f) << 7)
+        | u64::from(header[9] & 0x7f);
+    let footer = if header[5] & 0x10 != 0 { 10 } else { 0 };
+    let frame_offset = 10 + size + footer;
+
+    file.seek(SeekFrom::Start(frame_offset)).ok()?;
+    let mut frame = [0_u8; 2];
+    file.read_exact(&mut frame).ok()?;
+
+    if is_mp3_frame_sync(&frame) {
+        Some("mp3")
+    } else if is_adts_sync(&frame) {
+        Some("aac")
+    } else {
+        None
+    }
+}
+
+fn is_mp3_frame_sync(header: &[u8]) -> bool {
+    // MPEG audio frame sync, Layer III. ADTS has layer bits 00, so it is
+    // excluded from this check.
+    header.len() >= 2
+        && header[0] == 0xff
+        && (header[1] & 0xe0) == 0xe0
+        && ((header[1] >> 1) & 0x03) == 0x01
+}
+
+fn is_adts_sync(header: &[u8]) -> bool {
+    header.len() >= 2 && header[0] == 0xff && (header[1] & 0xf6) == 0xf0
+}
+
 // ── Audio probing (Symphonia) ─────────────────────────────────────────────────
 
 pub fn probe_audio_file(path: &Path) -> Result<AudioInfo> {
+    probe_audio_file_native(path, detect_container(path))
+}
+
+fn probe_audio_file_native(
+    path: &Path,
+    detected_container: Option<&'static str>,
+) -> Result<AudioInfo> {
     if !path.exists() {
         return Err(anyhow!("file not found: {}", path.display()));
     }
@@ -402,6 +527,7 @@ pub fn probe_audio_file(path: &Path) -> Result<AudioInfo> {
     Ok(AudioInfo {
         path: path.to_owned(),
         container,
+        detected_container: detected_container.map(str::to_owned),
         codec: codec.to_owned(),
         sample_rate_hz,
         channels,
@@ -500,7 +626,7 @@ pub fn verify_zero_priming_aac_m4b(path: &Path, sample_rate_hz: u32, channels: u
     Ok(())
 }
 
-// ── Video probing (ffprobe) ───────────────────────────────────────────────────
+// ── ffprobe probing (video and explicit ASF/WMA) ─────────────────────────────
 
 /// Probe a video file using ffprobe.
 ///
@@ -512,6 +638,30 @@ pub fn probe_video_file(path: &Path) -> Result<VideoInfo> {
         return Err(anyhow!("file not found: {}", path.display()));
     }
 
+    let json = run_ffprobe_json(path)?;
+    parse_ffprobe_video(path, &json)
+}
+
+/// Explicit ASF/WMA inspection.
+///
+/// Symphonia 0.5.5 has no ASF demuxer. This path is selected by ASF content
+/// signature, not by filename extension, and uses the existing ffprobe
+/// subprocess boundary. Audio-only ASF (including attached artwork) returns
+/// `AudioInfo`; ASF with real video streams returns `VideoInfo`.
+fn probe_asf_file(path: &Path) -> Result<MediaInfo> {
+    if !path.exists() {
+        return Err(anyhow!("file not found: {}", path.display()));
+    }
+
+    let json = run_ffprobe_json(path)?;
+    if has_real_video_stream(&json) {
+        parse_ffprobe_video(path, &json).map(MediaInfo::Video)
+    } else {
+        parse_ffprobe_audio(path, &json).map(MediaInfo::Audio)
+    }
+}
+
+fn run_ffprobe_json(path: &Path) -> Result<serde_json::Value> {
     let ffprobe = binaries::find_ffprobe().ok_or_else(|| {
         anyhow!(
             "ffprobe not found — install FFmpeg (https://ffmpeg.org) or set \
@@ -541,83 +691,218 @@ pub fn probe_video_file(path: &Path) -> Result<VideoInfo> {
         ));
     }
 
-    let json: serde_json::Value =
-        serde_json::from_slice(&output.stdout).context("parsing ffprobe JSON output")?;
-
-    parse_ffprobe_output(path, &json)
+    serde_json::from_slice(&output.stdout).context("parsing ffprobe JSON output")
 }
 
-fn parse_ffprobe_output(path: &Path, json: &serde_json::Value) -> Result<VideoInfo> {
-    let streams = json["streams"]
-        .as_array()
-        .ok_or_else(|| anyhow!("ffprobe output has no streams array"))?;
-
+fn parse_ffprobe_video(path: &Path, json: &serde_json::Value) -> Result<VideoInfo> {
+    let streams = ffprobe_streams(json)?;
     let fmt = &json["format"];
 
-    // Use the first token of format_name (e.g. "mov,mp4,m4a,3gp" → "mov")
-    let container = fmt["format_name"]
+    let container = ffprobe_container(fmt);
+    let detected_container = ffprobe_detected_container(fmt);
+
+    let duration_secs = ffprobe_duration(fmt);
+    let mut video_streams: Vec<VideoStream> = Vec::new();
+    let mut audio_streams: Vec<AudioStream> = Vec::new();
+
+    for stream in streams {
+        match stream["codec_type"].as_str() {
+            Some("video") if !stream_is_attached_pic(stream) => {
+                video_streams.push(VideoStream {
+                    codec: stream["codec_name"]
+                        .as_str()
+                        .unwrap_or("unknown")
+                        .to_string(),
+                    width: stream["width"].as_u64().unwrap_or(0) as u32,
+                    height: stream["height"].as_u64().unwrap_or(0) as u32,
+                    frame_rate: parse_frame_rate(stream["r_frame_rate"].as_str()),
+                    bitrate_kbps: stream_bitrate_kbps(stream),
+                    pixel_format: stream["pix_fmt"].as_str().map(str::to_owned),
+                });
+            }
+            Some("audio") => audio_streams.push(parse_audio_stream(stream)),
+            _ => {}
+        }
+    }
+
+    Ok(VideoInfo {
+        path: path.to_owned(),
+        container,
+        detected_container,
+        duration_secs,
+        video_streams,
+        audio_streams,
+        tags: ffprobe_format_tags(fmt),
+    })
+}
+
+fn parse_ffprobe_audio(path: &Path, json: &serde_json::Value) -> Result<AudioInfo> {
+    let streams = ffprobe_streams(json)?;
+    let fmt = &json["format"];
+    let stream = streams
+        .iter()
+        .find(|stream| stream["codec_type"].as_str() == Some("audio"))
+        .ok_or_else(|| anyhow!("no audio track found in {}", path.display()))?;
+
+    let duration_secs = ffprobe_duration(fmt);
+    let bitrate_kbps = stream_bitrate_kbps(stream).or_else(|| {
+        fmt["bit_rate"]
+            .as_str()
+            .and_then(|value| value.parse::<u64>().ok())
+            .filter(|&value| value > 0)
+            .map(|value| (value / 1000) as u32)
+    });
+
+    Ok(AudioInfo {
+        path: path.to_owned(),
+        container: extension_lowercase(path),
+        detected_container: ffprobe_detected_container(fmt),
+        codec: stream["codec_name"]
+            .as_str()
+            .unwrap_or("unknown")
+            .to_string(),
+        sample_rate_hz: stream["sample_rate"]
+            .as_str()
+            .and_then(|value| value.parse::<u32>().ok()),
+        channels: stream["channels"].as_u64().map(|value| value as u8),
+        bits_per_sample: ffprobe_integer_bits(stream),
+        duration_secs,
+        n_frames: None,
+        bitrate_kbps,
+        has_artwork: has_attached_pic(&streams),
+        profile: None,
+        priming_samples: None,
+        has_chapters: false,
+        tags: ffprobe_format_tags(fmt),
+    })
+}
+
+fn ffprobe_streams(json: &serde_json::Value) -> Result<&[serde_json::Value]> {
+    json["streams"]
+        .as_array()
+        .map(Vec::as_slice)
+        .ok_or_else(|| anyhow!("ffprobe output has no streams array"))
+}
+
+fn ffprobe_container(fmt: &serde_json::Value) -> String {
+    fmt["format_name"]
         .as_str()
         .unwrap_or("unknown")
         .split(',')
         .next()
         .unwrap_or("unknown")
-        .to_string();
+        .to_string()
+}
 
-    let duration_secs = fmt["duration"].as_str().and_then(|s| s.parse::<f64>().ok());
-
-    let mut video_streams: Vec<VideoStream> = Vec::new();
-    let mut audio_streams: Vec<AudioStream> = Vec::new();
-
-    for s in streams {
-        match s["codec_type"].as_str() {
-            Some("video") => {
-                video_streams.push(VideoStream {
-                    codec: s["codec_name"].as_str().unwrap_or("unknown").to_string(),
-                    width: s["width"].as_u64().unwrap_or(0) as u32,
-                    height: s["height"].as_u64().unwrap_or(0) as u32,
-                    frame_rate: parse_frame_rate(s["r_frame_rate"].as_str()),
-                    bitrate_kbps: s["bit_rate"]
-                        .as_str()
-                        .and_then(|b| b.parse::<u64>().ok())
-                        .map(|bps| (bps / 1000) as u32),
-                    pixel_format: s["pix_fmt"].as_str().map(str::to_owned),
-                });
-            }
-            Some("audio") => {
-                audio_streams.push(AudioStream {
-                    codec: s["codec_name"].as_str().unwrap_or("unknown").to_string(),
-                    sample_rate_hz: s["sample_rate"]
-                        .as_str()
-                        .and_then(|r| r.parse::<u32>().ok()),
-                    channels: s["channels"].as_u64().map(|c| c as u8),
-                    bitrate_kbps: s["bit_rate"]
-                        .as_str()
-                        .and_then(|b| b.parse::<u64>().ok())
-                        .map(|bps| (bps / 1000) as u32),
-                });
-            }
-            _ => {}
-        }
+fn ffprobe_detected_container(fmt: &serde_json::Value) -> Option<String> {
+    let format_name = fmt["format_name"].as_str()?;
+    let first = format_name.split(',').next()?.trim();
+    if first.is_empty() {
+        return None;
     }
 
-    // Collect format-level tags (title, artist, etc.)
-    let tags: BTreeMap<String, String> = fmt["tags"]
+    let normalized = match first {
+        "mov" | "mp4" | "m4a" | "3gp" | "3g2" | "mj2" => "mp4",
+        "matroska" | "webm" => "matroska",
+        other => other,
+    };
+    Some(normalized.to_string())
+}
+
+fn ffprobe_duration(fmt: &serde_json::Value) -> Option<f64> {
+    fmt["duration"]
+        .as_str()
+        .and_then(|value| value.parse::<f64>().ok())
+}
+
+fn ffprobe_format_tags(fmt: &serde_json::Value) -> BTreeMap<String, String> {
+    fmt["tags"]
         .as_object()
         .map(|obj| {
             obj.iter()
-                .map(|(k, v)| (k.to_lowercase(), v.as_str().unwrap_or("").to_string()))
+                .map(|(key, value)| (key.to_lowercase(), value.as_str().unwrap_or("").to_string()))
                 .collect()
         })
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
 
-    Ok(VideoInfo {
-        path: path.to_owned(),
-        container,
-        duration_secs,
-        video_streams,
-        audio_streams,
-        tags,
-    })
+fn parse_audio_stream(stream: &serde_json::Value) -> AudioStream {
+    AudioStream {
+        codec: stream["codec_name"]
+            .as_str()
+            .unwrap_or("unknown")
+            .to_string(),
+        sample_rate_hz: stream["sample_rate"]
+            .as_str()
+            .and_then(|value| value.parse::<u32>().ok()),
+        channels: stream["channels"].as_u64().map(|value| value as u8),
+        bitrate_kbps: stream_bitrate_kbps(stream),
+    }
+}
+
+fn stream_bitrate_kbps(stream: &serde_json::Value) -> Option<u32> {
+    stream["bit_rate"]
+        .as_str()
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|&value| value > 0)
+        .map(|value| (value / 1000) as u32)
+}
+
+fn ffprobe_integer_bits(stream: &serde_json::Value) -> Option<u32> {
+    let codec = stream["codec_name"].as_str().unwrap_or_default();
+    let integer_audio = codec.starts_with("pcm_") || matches!(codec, "flac" | "alac");
+    if !integer_audio {
+        return None;
+    }
+
+    let raw = stream["bits_per_raw_sample"]
+        .as_str()
+        .and_then(|value| value.parse::<u32>().ok())
+        .or_else(|| {
+            stream["bits_per_raw_sample"]
+                .as_u64()
+                .map(|value| value as u32)
+        })
+        .filter(|&value| value > 0);
+    if raw.is_some() {
+        return raw;
+    }
+
+    stream["bits_per_sample"]
+        .as_str()
+        .and_then(|value| value.parse::<u32>().ok())
+        .or_else(|| stream["bits_per_sample"].as_u64().map(|value| value as u32))
+        .filter(|&value| value > 0)
+}
+
+fn has_real_video_stream(json: &serde_json::Value) -> bool {
+    ffprobe_streams(json)
+        .map(|streams| {
+            streams.iter().any(|stream| {
+                stream["codec_type"].as_str() == Some("video") && !stream_is_attached_pic(stream)
+            })
+        })
+        .unwrap_or(false)
+}
+
+fn has_attached_pic(streams: &[serde_json::Value]) -> bool {
+    streams.iter().any(stream_is_attached_pic)
+}
+
+fn stream_is_attached_pic(stream: &serde_json::Value) -> bool {
+    stream["disposition"]["attached_pic"]
+        .as_u64()
+        .is_some_and(|value| value == 1)
+        || stream["disposition"]["attached_pic"]
+            .as_bool()
+            .is_some_and(|value| value)
+}
+
+fn extension_lowercase(path: &Path) -> String {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or("unknown")
+        .to_lowercase()
 }
 
 /// Parse an ffprobe frame-rate fraction string (e.g. "30000/1001", "25/1").
@@ -770,6 +1055,7 @@ mod tests {
         MediaInfo::Audio(AudioInfo {
             path: format!("/tmp/x.{container}").into(),
             container: container.into(),
+            detected_container: None,
             codec: codec.into(),
             sample_rate_hz: Some(rate),
             channels: Some(channels),
@@ -819,22 +1105,88 @@ mod tests {
         assert!(!audio("mp3", "mp3", 44100, 2, None, None).already_matches_spec(&different_bitrate));
     }
 
-    fn have_ffmpeg() -> bool {
-        Command::new("ffmpeg")
-            .arg("-version")
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
+    fn ffmpeg_path() -> Option<std::path::PathBuf> {
+        binaries::find_ffmpeg()
+    }
+
+    #[test]
+    fn attached_artwork_is_not_treated_as_video_content() {
+        let json = serde_json::json!({
+            "streams": [
+                {
+                    "codec_type": "audio",
+                    "codec_name": "wmav2",
+                    "sample_rate": "44100",
+                    "channels": 2,
+                    "bit_rate": "128000"
+                },
+                {
+                    "codec_type": "video",
+                    "codec_name": "mjpeg",
+                    "width": 600,
+                    "height": 600,
+                    "disposition": { "attached_pic": 1 }
+                }
+            ],
+            "format": {
+                "format_name": "asf",
+                "duration": "2.0",
+                "bit_rate": "130000",
+                "tags": { "title": "fixture" }
+            }
+        });
+
+        assert!(has_attached_pic(ffprobe_streams(&json).unwrap()));
+        assert!(!has_real_video_stream(&json));
+
+        let audio = parse_ffprobe_audio(Path::new("/tmp/artwork.wma"), &json).unwrap();
+        assert!(audio.has_artwork);
+        assert_eq!(audio.detected_container.as_deref(), Some("asf"));
+        assert_eq!(audio.codec, "wmav2");
+        assert_eq!(audio.bits_per_sample, None);
+
+        let video = parse_ffprobe_video(Path::new("/tmp/artwork.asf"), &json).unwrap();
+        assert!(video.video_streams.is_empty());
+        assert_eq!(video.audio_streams.len(), 1);
+    }
+
+    #[test]
+    fn ffprobe_bit_depth_only_comes_from_integer_audio() {
+        let wma = serde_json::json!({
+            "codec_name": "wmav2",
+            "bits_per_raw_sample": "N/A",
+            "bits_per_sample": 0
+        });
+        assert_eq!(ffprobe_integer_bits(&wma), None);
+
+        let float_pcm = serde_json::json!({
+            "codec_name": "pcm_f32le",
+            "bits_per_raw_sample": "N/A",
+            "bits_per_sample": 0
+        });
+        assert_eq!(ffprobe_integer_bits(&float_pcm), None);
+
+        let pcm24 = serde_json::json!({
+            "codec_name": "pcm_s24le",
+            "bits_per_raw_sample": "24"
+        });
+        assert_eq!(ffprobe_integer_bits(&pcm24), Some(24));
+
+        let flac24 = serde_json::json!({
+            "codec_name": "flac",
+            "bits_per_raw_sample": "24"
+        });
+        assert_eq!(ffprobe_integer_bits(&flac24), Some(24));
     }
 
     #[test]
     fn verify_rejects_native_ffmpeg_aac_priming() {
-        if !have_ffmpeg() {
+        let Some(ffmpeg) = ffmpeg_path() else {
             return;
-        }
+        };
         let dir = tempfile::tempdir().unwrap();
         let primed = dir.path().join("primed.m4b");
-        assert!(Command::new("ffmpeg")
+        assert!(Command::new(ffmpeg)
             .args([
                 "-y",
                 "-f",
