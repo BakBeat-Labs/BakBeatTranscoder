@@ -4,52 +4,19 @@
 
 //! Live video encode progress: NDJSON order, streaming, and completion truth.
 
+mod common;
+
 use std::io::{BufRead, BufReader, Read};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
+use common::Toolchain;
 use serde_json::Value;
 
-fn ffmpeg_path() -> Option<PathBuf> {
-    if let Ok(path) = std::env::var("BBT_FFMPEG_PATH") {
-        let path = PathBuf::from(path);
-        if path.is_file() {
-            return Some(path);
-        }
-    }
-
-    let app = PathBuf::from("/Applications/BakBeat.app/Contents/Resources/ffmpeg");
-    if app.is_file() {
-        return Some(app);
-    }
-
-    Command::new("ffmpeg")
-        .arg("-version")
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .map(|_| PathBuf::from("ffmpeg"))
-}
-
-fn ffprobe_path(ffmpeg: &Path) -> Option<PathBuf> {
-    let candidate = ffmpeg.with_file_name("ffprobe");
-    candidate.is_file().then_some(candidate)
-}
-
-fn bbt(ffmpeg: &Path, ffprobe: Option<&Path>) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_bbt"));
-    if ffmpeg.is_absolute() || ffmpeg.exists() {
-        command.env("BBT_FFMPEG_PATH", ffmpeg);
-    }
-    if let Some(ffprobe) = ffprobe {
-        command.env("BBT_FFPROBE_PATH", ffprobe);
-    }
-    command
-}
-
-fn make_source(ffmpeg: &Path, output: &Path) {
-    let status = Command::new(ffmpeg)
+fn make_source(tools: &Toolchain, output: &Path) {
+    let status = tools
+        .ffmpeg()
         .args([
             "-y",
             "-hide_banner",
@@ -190,21 +157,19 @@ fn encode_event_index(events: &[Value], event_type: &str) -> Option<usize> {
 
 #[test]
 fn video_progress_streams_before_authoritative_completion() {
-    let Some(ffmpeg) = ffmpeg_path() else {
-        eprintln!("skipping: ffmpeg not available");
+    let Some(tools) = Toolchain::media() else {
         return;
     };
-    let ffprobe = ffprobe_path(&ffmpeg);
 
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source.mp4");
-    make_source(&ffmpeg, &source);
+    make_source(&tools, &source);
 
     let out_dir = dir.path().join("out");
     std::fs::create_dir_all(&out_dir).unwrap();
     let output_file = out_dir.join("source.mp4");
 
-    let mut command = bbt(&ffmpeg, ffprobe.as_deref());
+    let mut command = tools.bbt();
     command.args(transcode_args(&source, &out_dir, &output_file));
     let run = run_live(command);
 
@@ -250,7 +215,8 @@ fn video_progress_streams_before_authoritative_completion() {
     );
 
     let manifest = out_dir.join("manifest.json");
-    let verify = bbt(&ffmpeg, ffprobe.as_deref())
+    let verify = tools
+        .bbt()
         .args(["--json", "verify"])
         .arg(&manifest)
         .output()
@@ -270,15 +236,13 @@ fn video_progress_streams_before_authoritative_completion() {
 
 #[test]
 fn failed_encode_does_not_publish_file_complete_after_progress() {
-    let Some(ffmpeg) = ffmpeg_path() else {
-        eprintln!("skipping: ffmpeg not available");
+    let Some(tools) = Toolchain::media() else {
         return;
     };
-    let ffprobe = ffprobe_path(&ffmpeg);
 
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source.mp4");
-    make_source(&ffmpeg, &source);
+    make_source(&tools, &source);
 
     let out_dir = dir.path().join("fail-out");
     std::fs::create_dir_all(&out_dir).unwrap();
@@ -288,7 +252,7 @@ fn failed_encode_does_not_publish_file_complete_after_progress() {
     let output_file = out_dir.join("source.mp4");
     std::fs::create_dir_all(&output_file).unwrap();
 
-    let mut command = bbt(&ffmpeg, ffprobe.as_deref());
+    let mut command = tools.bbt();
     command.args(transcode_args(&source, &out_dir, &output_file));
     let run = run_live(command);
 

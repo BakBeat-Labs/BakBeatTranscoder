@@ -210,6 +210,53 @@ Video encodes additionally emit `encode_progress` between `encode_start` and
 - Progress is currently video-only and emitted only in `--json` mode.
 - `file_complete` remains the authoritative successful completion event.
 
+## Development Toolchain and Distribution Validation
+
+Integration tests select FFmpeg, ffprobe, and atracdenc through the shared
+helper in `tests/common/mod.rs`. It reuses BBT's existing override contract:
+
+- `BBT_FFMPEG_PATH`
+- `BBT_FFPROBE_PATH`
+- `BBT_ATRACDENC_PATH`
+
+The selected paths are passed to every BBT subprocess, so fixture generation,
+direct inspection, and BBT execution use the same binaries.
+
+Ordinary `cargo test` is development testing. It may use tools from `PATH`, and
+its results must not be described as distribution validation.
+
+Distribution validation is explicit and strict:
+
+```bash
+BBT_DISTRIBUTION_VALIDATION=1 \
+BBT_FFMPEG_PATH=/absolute/path/ffmpeg \
+BBT_FFPROBE_PATH=/absolute/path/ffprobe \
+BBT_ATRACDENC_PATH=/absolute/path/atracdenc \
+cargo test --locked -- --nocapture
+```
+
+In that mode all three overrides are required. Missing tools, invalid paths, and
+missing companions fail validation; they do not fall through to `PATH`. Media
+tests do not silently skip. The helper prints resolved paths, FFmpeg/ffprobe
+versions and build configuration, binary hashes, BBT source revision, host
+platform, and the source-built BBT executable under test.
+
+For the current macOS EmbeddedTools bundle, the verified invocation is:
+
+```bash
+EMBEDDED_TOOLS="/Users/mbecker/Builder/Boulders/BakBeatMac/BakBeat/Boulders/EmbeddedTools"
+PATH="$EMBEDDED_TOOLS:$PATH" \
+BBT_FFMPEG_PATH="$EMBEDDED_TOOLS/ffmpeg" \
+BBT_FFPROBE_PATH="$EMBEDDED_TOOLS/ffprobe" \
+BBT_ATRACDENC_PATH="$EMBEDDED_TOOLS/atracdenc" \
+BBT_DISTRIBUTION_VALIDATION=1 \
+cargo test --locked -- --nocapture
+```
+
+See `docs/testing/toolchain.md` for the full workflow. Media-related
+investigations must identify the toolchain and versions before presenting
+results.
+
 ## Tool Boundary
 
 `bbt` calls external encoders such as FFmpeg, ffprobe, and atracdenc as

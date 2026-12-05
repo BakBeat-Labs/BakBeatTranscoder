@@ -4,24 +4,16 @@
 
 //! Folder-of-chapters → chaptered M4B merge.
 
+mod common;
+
 use serde_json::Value;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-fn have_ffmpeg() -> bool {
-    Command::new("ffmpeg")
-        .arg("-version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-}
+use common::Toolchain;
 
-fn bbt() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_bbt"))
-}
-
-fn ffmpeg_mp3(out: &Path, duration: &str, title: &str) {
-    let status = Command::new("ffmpeg")
+fn ffmpeg_mp3(tools: &Toolchain, out: &Path, duration: &str, title: &str) {
+    let status = tools
+        .ffmpeg()
         .args([
             "-y",
             "-f",
@@ -45,20 +37,20 @@ fn ffmpeg_mp3(out: &Path, duration: &str, title: &str) {
 
 #[test]
 fn merges_numbered_mp3s_into_chaptered_m4b() {
-    if !have_ffmpeg() {
-        eprintln!("skipping: ffmpeg not available");
+    let Some(tools) = Toolchain::media() else {
         return;
-    }
+    };
 
     let dir = tempfile::tempdir().unwrap();
     let chapters = dir.path().join("Killing Lincoln");
     std::fs::create_dir_all(&chapters).unwrap();
-    ffmpeg_mp3(&chapters.join("CD 1a.mp3"), "1.2", "CD 1a");
-    ffmpeg_mp3(&chapters.join("CD 2a.mp3"), "0.8", "CD 2a");
-    ffmpeg_mp3(&chapters.join("CD 10a.mp3"), "0.5", "CD 10a");
+    ffmpeg_mp3(&tools, &chapters.join("CD 1a.mp3"), "1.2", "CD 1a");
+    ffmpeg_mp3(&tools, &chapters.join("CD 2a.mp3"), "0.8", "CD 2a");
+    ffmpeg_mp3(&tools, &chapters.join("CD 10a.mp3"), "0.5", "CD 10a");
 
     let out = dir.path().join("Killing Lincoln.m4b");
-    let output = Command::new(bbt())
+    let output = tools
+        .bbt()
         .args([
             "audiobook-merge",
             "--json",
@@ -91,7 +83,8 @@ fn merges_numbered_mp3s_into_chaptered_m4b() {
     assert_eq!(complete["output"], out.to_string_lossy().as_ref());
     assert!(out.is_file());
 
-    let probe = Command::new(bbt())
+    let probe = tools
+        .bbt()
         .args(["audiobook-probe", "--json"])
         .arg(&out)
         .output()
@@ -101,7 +94,8 @@ fn merges_numbered_mp3s_into_chaptered_m4b() {
     assert_eq!(facts["has_chapters"], true);
     assert_eq!(facts["codec"], "aac");
 
-    let ffprobe = Command::new("ffprobe")
+    let ffprobe = tools
+        .ffprobe()
         .args(["-v", "error", "-show_chapters", "-of", "json"])
         .arg(&out)
         .output()

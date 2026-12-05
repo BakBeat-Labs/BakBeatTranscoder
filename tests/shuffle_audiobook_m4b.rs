@@ -4,24 +4,16 @@
 
 //! Shuffle 1G audiobook M4B acceptance tests (fixtures generated at runtime).
 
+mod common;
+
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-fn have_ffmpeg() -> bool {
-    Command::new("ffmpeg")
-        .arg("-version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-}
+use common::Toolchain;
 
-fn bbt() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_bbt"))
-}
-
-fn ffmpeg_sine(out: &Path, sample_rate: u32, duration: &str) {
-    let status = Command::new("ffmpeg")
+fn ffmpeg_sine(tools: &Toolchain, out: &Path, sample_rate: u32, duration: &str) {
+    let status = tools
+        .ffmpeg()
         .args([
             "-y",
             "-f",
@@ -39,8 +31,9 @@ fn ffmpeg_sine(out: &Path, sample_rate: u32, duration: &str) {
     assert!(status.success(), "ffmpeg sine failed");
 }
 
-fn ffmpeg_native_aac_m4b(src: &Path, out: &Path, sample_rate: u32) {
-    let status = Command::new("ffmpeg")
+fn ffmpeg_native_aac_m4b(tools: &Toolchain, src: &Path, out: &Path, sample_rate: u32) {
+    let status = tools
+        .ffmpeg()
         .args(["-y", "-i"])
         .arg(src)
         .args([
@@ -64,10 +57,11 @@ fn ffmpeg_native_aac_m4b(src: &Path, out: &Path, sample_rate: u32) {
     assert!(status.success(), "ffmpeg native aac m4b failed");
 }
 
-fn transcode_shuffle(src: &Path, out_dir: &Path) -> PathBuf {
+fn transcode_shuffle(tools: &Toolchain, src: &Path, out_dir: &Path) -> PathBuf {
     let out_file = out_dir.join("book.m4b");
     let manifest = out_dir.join("manifest.json");
-    let output = Command::new(bbt())
+    let output = tools
+        .bbt()
         .args([
             "transcode",
             "--codec",
@@ -107,8 +101,9 @@ fn transcode_shuffle(src: &Path, out_dir: &Path) -> PathBuf {
     out_file
 }
 
-fn probe_json(path: &Path) -> Value {
-    let output = Command::new(bbt())
+fn probe_json(tools: &Toolchain, path: &Path) -> Value {
+    let output = tools
+        .bbt()
         .args(["audiobook-probe", "--json"])
         .arg(path)
         .output()
@@ -131,62 +126,62 @@ fn assert_shuffle_shape(facts: &Value) {
 
 #[test]
 fn encode_22050_source_to_zero_priming_44100_m4b() {
-    if !have_ffmpeg() {
+    let Some(tools) = Toolchain::media() else {
         return;
-    }
+    };
     let dir = tempfile::tempdir().unwrap();
     let src_wav = dir.path().join("alien-like.wav");
-    ffmpeg_sine(&src_wav, 22050, "2");
+    ffmpeg_sine(&tools, &src_wav, 22050, "2");
     let src_m4b = dir.path().join("alien-like.m4b");
-    ffmpeg_native_aac_m4b(&src_wav, &src_m4b, 22050);
+    ffmpeg_native_aac_m4b(&tools, &src_wav, &src_m4b, 22050);
 
-    let src_facts = probe_json(&src_m4b);
+    let src_facts = probe_json(&tools, &src_m4b);
     assert_eq!(src_facts["sample_rate_hz"], 22050);
 
     let out_dir = dir.path().join("out");
-    let out = transcode_shuffle(&src_m4b, &out_dir);
-    let facts = probe_json(&out);
+    let out = transcode_shuffle(&tools, &src_m4b, &out_dir);
+    let facts = probe_json(&tools, &out);
     assert_shuffle_shape(&facts);
     assert_eq!(out.extension().and_then(|e| e.to_str()), Some("m4b"));
 }
 
 #[test]
 fn encode_44100_source_strips_ffmpeg_1024_priming() {
-    if !have_ffmpeg() {
+    let Some(tools) = Toolchain::media() else {
         return;
-    }
+    };
     let dir = tempfile::tempdir().unwrap();
     let src_wav = dir.path().join("farm-like.wav");
-    ffmpeg_sine(&src_wav, 44100, "2");
+    ffmpeg_sine(&tools, &src_wav, 44100, "2");
     let primed = dir.path().join("primed.m4b");
-    ffmpeg_native_aac_m4b(&src_wav, &primed, 44100);
-    let primed_facts = probe_json(&primed);
+    ffmpeg_native_aac_m4b(&tools, &src_wav, &primed, 44100);
+    let primed_facts = probe_json(&tools, &primed);
     assert_eq!(primed_facts["sample_rate_hz"], 44100);
     assert_ne!(
         primed_facts["priming_samples"], 0,
         "native ffmpeg AAC straight to m4b must not be the accepted shape"
     );
 
-    let out = transcode_shuffle(&src_wav, &dir.path().join("out"));
-    let facts = probe_json(&out);
+    let out = transcode_shuffle(&tools, &src_wav, &dir.path().join("out"));
+    let facts = probe_json(&tools, &out);
     assert_shuffle_shape(&facts);
 }
 
 #[test]
 fn probe_distinguishes_farm_alien_and_primed() {
-    if !have_ffmpeg() {
+    let Some(tools) = Toolchain::media() else {
         return;
-    }
+    };
     let dir = tempfile::tempdir().unwrap();
 
     let wav_44 = dir.path().join("a.wav");
-    ffmpeg_sine(&wav_44, 44100, "2");
-    let farm = transcode_shuffle(&wav_44, &dir.path().join("farm"));
+    ffmpeg_sine(&tools, &wav_44, 44100, "2");
+    let farm = transcode_shuffle(&tools, &wav_44, &dir.path().join("farm"));
 
     let wav_22 = dir.path().join("b.wav");
-    ffmpeg_sine(&wav_22, 22050, "2");
+    ffmpeg_sine(&tools, &wav_22, 22050, "2");
     let alien_primed = dir.path().join("alien-22050-primed.m4b");
-    ffmpeg_native_aac_m4b(&wav_22, &alien_primed, 22050);
+    ffmpeg_native_aac_m4b(&tools, &wav_22, &alien_primed, 22050);
 
     // 22050 Hz with priming stripped via the same BBT path, then we only compare probe JSON.
     // Alien-like zero-priming at 22050: encode ADTS at 22050 through ffmpeg and drop is
@@ -197,11 +192,11 @@ fn probe_distinguishes_farm_alien_and_primed() {
     // Alien-like; if it reports 1024, we still have three distinguishable objects:
     // farm 44100/0, 22050/N, 44100/1024.
     let primed_44 = dir.path().join("primed-44.m4b");
-    ffmpeg_native_aac_m4b(&wav_44, &primed_44, 44100);
+    ffmpeg_native_aac_m4b(&tools, &wav_44, &primed_44, 44100);
 
-    let farm_j = probe_json(&farm);
-    let alien_j = probe_json(&alien_primed);
-    let primed_j = probe_json(&primed_44);
+    let farm_j = probe_json(&tools, &farm);
+    let alien_j = probe_json(&tools, &alien_primed);
+    let primed_j = probe_json(&tools, &primed_44);
 
     assert_eq!(farm_j["sample_rate_hz"], 44100);
     assert_eq!(farm_j["priming_samples"], 0);
@@ -236,15 +231,15 @@ fn probe_distinguishes_farm_alien_and_primed() {
 
 #[test]
 fn verify_rejects_native_ffmpeg_priming() {
-    if !have_ffmpeg() {
+    let Some(tools) = Toolchain::media() else {
         return;
-    }
+    };
     let dir = tempfile::tempdir().unwrap();
     let wav = dir.path().join("src.wav");
-    ffmpeg_sine(&wav, 44100, "2");
+    ffmpeg_sine(&tools, &wav, 44100, "2");
     let primed = dir.path().join("primed.m4b");
-    ffmpeg_native_aac_m4b(&wav, &primed, 44100);
-    let facts = probe_json(&primed);
+    ffmpeg_native_aac_m4b(&tools, &wav, &primed, 44100);
+    let facts = probe_json(&tools, &primed);
     assert_ne!(facts["priming_samples"], 0);
     assert_eq!(facts["profile"], "LC");
 }
