@@ -213,6 +213,13 @@ impl FfmpegAdapter {
         args.extend(["-ar".into(), p.sample_rate_hz.to_string()]);
         args.extend(["-ac".into(), p.channels.to_string()]);
 
+        if let Some(bits) = p.audio_bit_depth {
+            let sample_format =
+                crate::graph::sample_format_for_audio_bit_depth(&p.audio_codec, bits)
+                    .map_err(AdapterError::UnsupportedCodec)?;
+            args.extend(["-sample_fmt".into(), sample_format.into()]);
+        }
+
         if let Some(block_size) = p.audio_block_size {
             args.extend(["-block_size".into(), block_size.to_string()]);
         }
@@ -924,6 +931,7 @@ mod tests {
                 audio_bitrate_kbps: Some(128),
                 sample_rate_hz: 44100,
                 channels: 2,
+                audio_bit_depth: None,
                 preserve_artwork,
                 video_codec: None,
                 video_bitrate_kbps: None,
@@ -967,6 +975,7 @@ mod tests {
                 audio_bitrate_kbps: Some(64),
                 sample_rate_hz: 44100,
                 channels: 2,
+                audio_bit_depth: None,
                 preserve_artwork: true,
                 video_codec: Some("xvid".to_string()),
                 video_bitrate_kbps: Some(256),

@@ -404,7 +404,7 @@ pub(crate) fn validate_artifact_path(
             })
         }
     };
-    let status = validate_artifact_info(node, &artifact, scope, None);
+    let status = validate_artifact_info(node, &artifact, scope, node.params.audio_bit_depth);
     if status.is_success() {
         Ok(artifact)
     } else {
@@ -791,6 +791,7 @@ mod tests {
                 audio_bitrate_kbps: None,
                 sample_rate_hz: 44100,
                 channels: 2,
+                audio_bit_depth: None,
                 preserve_artwork: true,
                 video_codec: None,
                 video_bitrate_kbps: None,
@@ -850,6 +851,13 @@ mod tests {
         assert!(matches!(
             validate_artifact_info(&flac, &actual, VerificationScope::Full, None),
             VerificationStatus::Ok
+        ));
+
+        let mut missing = artifact("flac", "flac", None);
+        missing.bits_per_sample = None;
+        assert!(matches!(
+            validate_artifact_info(&flac, &missing, VerificationScope::Full, Some(16)),
+            VerificationStatus::ShapeMismatch { detail } if detail.contains("required measurement unavailable")
         ));
 
         let mp3 = node("mp3", "mp3", "mp3");

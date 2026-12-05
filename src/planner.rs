@@ -199,6 +199,11 @@ fn resolve_params(source: &MediaInfo, spec: &TranscodeSpec) -> Result<EncodePara
         );
     }
 
+    if let Some(bits) = spec.audio_bit_depth {
+        crate::graph::sample_format_for_audio_bit_depth(&spec.audio_codec, bits)
+            .map_err(|reason| anyhow::anyhow!(reason))?;
+    }
+
     // Pull source video params (for "preserve source" semantics when the spec leaves them None)
     let (src_width, src_height, src_frame_rate) = match source {
         MediaInfo::Audio(_) => (None, None, None),
@@ -231,6 +236,7 @@ fn resolve_params(source: &MediaInfo, spec: &TranscodeSpec) -> Result<EncodePara
         audio_bitrate_kbps: spec.audio_bitrate_kbps,
         sample_rate_hz,
         channels: spec.channels.or(src_channels).unwrap_or(2),
+        audio_bit_depth: spec.audio_bit_depth,
         video_codec: spec.video_codec.clone(),
         video_bitrate_kbps: spec.video_bitrate_kbps,
         width: spec.width.or(src_width),

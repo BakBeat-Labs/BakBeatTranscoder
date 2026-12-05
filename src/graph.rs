@@ -126,6 +126,12 @@ pub struct EncodeParams {
     pub sample_rate_hz: u32,
     pub channels: u8,
 
+    /// Exact requested integer output bit depth. None preserves the existing
+    /// behavior and omits this field from serialized graphs, preserving old
+    /// graph hashes and enabling the field into the graph identity when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_bit_depth: Option<u32>,
+
     /// For audio outputs, whether to copy embedded cover art/attached pictures.
     /// Defaults true so older serialized graphs preserve the previous behavior.
     #[serde(default = "default_preserve_artwork")]
@@ -183,6 +189,83 @@ pub struct EncodeParams {
     // ── Adapter-specific overrides ────────────────────────────────────────────
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extra: BTreeMap<String, String>,
+}
+
+/// Map an explicit integer bit-depth request to the FFmpeg encoder sample
+/// format that produces the intended encoded precision.
+///
+/// The bundled FFmpeg 8.1 evidence is:
+/// - FLAC: s16 -> 16-bit, s32 -> 24-bit; 32-bit FLAC is not supported.
+/// - ALAC: s16p -> 16-bit, s32p -> 24-bit; 32-bit ALAC is not supported.
+/// - PCM: the codec itself fixes the encoded width; s16/s32 is the accepted
+///   decoder container format.
+pub(crate) fn sample_format_for_audio_bit_depth(
+    codec: &str,
+    bits: u32,
+) -> Result<&'static str, String> {
+    let codec = codec.to_ascii_lowercase();
+    match codec.as_str() {
+        "flac" => match bits {
+            16 => Ok("s16"),
+            24 => Ok("s32"),
+            32 => Err(
+                "codec 'flac' does not support 32-bit output with the bundled FFmpeg; \
+                 use --bit-depth 16 or 24"
+                    .to_string(),
+            ),
+            _ => Err(format!(
+                "codec 'flac' supports --bit-depth 16 or 24, not {bits}"
+            )),
+        },
+        "alac" => match bits {
+            16 => Ok("s16p"),
+            24 => Ok("s32p"),
+            32 => Err(
+                "codec 'alac' does not support 32-bit output with the bundled FFmpeg; \
+                 use --bit-depth 16 or 24"
+                    .to_string(),
+            ),
+            _ => Err(format!(
+                "codec 'alac' supports --bit-depth 16 or 24, not {bits}"
+            )),
+        },
+        "pcm_s16le" => match bits {
+            16 => Ok("s16"),
+            _ => Err(format!(
+                "codec 'pcm_s16le' is fixed at 16-bit; requested --bit-depth {bits} is contradictory"
+            )),
+        },
+        "pcm_s24le" => match bits {
+            24 => Ok("s32"),
+            _ => Err(format!(
+                "codec 'pcm_s24le' is fixed at 24-bit; requested --bit-depth {bits} is contradictory"
+            )),
+        },
+        "pcm_s32le" => match bits {
+            32 => Ok("s32"),
+            _ => Err(format!(
+                "codec 'pcm_s32le' is fixed at 32-bit; requested --bit-depth {bits} is contradictory"
+            )),
+        },
+        "wav" => match bits {
+            16 => Ok("s16"),
+            _ => Err(format!(
+                "codec 'wav' is the pcm_s16le alias and only supports --bit-depth 16; \
+                 requested {bits}; use --codec pcm_s24le for 24-bit WAV"
+            )),
+        },
+        "pcm_f32le" => Err(
+            "codec 'pcm_f32le' is floating-point PCM and does not have an integer bit depth"
+                .to_string(),
+        ),
+        "mp3" | "aac" | "aac_at" | "vorbis" | "opus" | "wma" | "atrac1" | "atrac3"
+        | "atrac3p" | "adpcm_ima_amv" => Err(format!(
+            "codec '{codec}' is lossy or non-integer and does not support explicit integer bit depth"
+        )),
+        _ => Err(format!(
+            "codec '{codec}' does not support explicit integer bit depth"
+        )),
+    }
 }
 
 pub(crate) fn mp3_sample_rate_supported(rate: u32) -> bool {
@@ -245,4 +328,104 @@ fn compute_graph_hash(nodes: &[ExecutionNode]) -> String {
     use sha2::{Digest, Sha256};
     let canonical = serde_json::to_string(nodes).expect("nodes always serialize");
     hex::encode(Sha256::digest(canonical.as_bytes()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn params() -> EncodeParams {
+        EncodeParams {
+            media_type: MediaType::Audio,
+            container: "flac".to_string(),
+            extension: "flac".to_string(),
+            cbr: true,
+            audio_codec: "flac".to_string(),
+            audio_bitrate_kbps: None,
+            sample_rate_hz: 44100,
+            channels: 2,
+            audio_bit_depth: None,
+            preserve_artwork: true,
+            video_codec: None,
+            video_bitrate_kbps: None,
+            width: None,
+            height: None,
+            frame_rate: None,
+            pixel_format: None,
+            video_filter: None,
+            video_profile: None,
+            video_level: None,
+            poster_artwork_path: None,
+            hwaccel: None,
+            movflags: None,
+            audio_block_size: None,
+            gapless_trim: None,
+            aac_priming: None,
+            extra: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn absent_bit_depth_does_not_change_serialized_graph_shape() {
+        let mut params = params();
+        let json = serde_json::to_value(&params).unwrap();
+        assert!(
+            json.get("audio_bit_depth").is_none(),
+            "absent bit depth must not serialize a graph field"
+        );
+        let loaded: EncodeParams = serde_json::from_value(json).unwrap();
+        assert_eq!(loaded.audio_bit_depth, None);
+
+        params.audio_bit_depth = Some(16);
+        let json = serde_json::to_value(&params).unwrap();
+        assert_eq!(json["audio_bit_depth"], 16);
+    }
+
+    #[test]
+    fn bit_depth_mapping_matches_bundled_toolchain_evidence() {
+        assert_eq!(
+            sample_format_for_audio_bit_depth("flac", 16).unwrap(),
+            "s16"
+        );
+        assert_eq!(
+            sample_format_for_audio_bit_depth("flac", 24).unwrap(),
+            "s32"
+        );
+        assert_eq!(
+            sample_format_for_audio_bit_depth("alac", 16).unwrap(),
+            "s16p"
+        );
+        assert_eq!(
+            sample_format_for_audio_bit_depth("alac", 24).unwrap(),
+            "s32p"
+        );
+        assert_eq!(
+            sample_format_for_audio_bit_depth("pcm_s16le", 16).unwrap(),
+            "s16"
+        );
+        assert_eq!(
+            sample_format_for_audio_bit_depth("pcm_s24le", 24).unwrap(),
+            "s32"
+        );
+        assert_eq!(
+            sample_format_for_audio_bit_depth("pcm_s32le", 32).unwrap(),
+            "s32"
+        );
+        assert_eq!(sample_format_for_audio_bit_depth("wav", 16).unwrap(), "s16");
+    }
+
+    #[test]
+    fn unsupported_or_contradictory_depths_are_rejected() {
+        assert!(sample_format_for_audio_bit_depth("flac", 32).is_err());
+        assert!(sample_format_for_audio_bit_depth("alac", 32).is_err());
+        assert!(sample_format_for_audio_bit_depth("pcm_s16le", 24).is_err());
+        assert!(sample_format_for_audio_bit_depth("pcm_s24le", 16).is_err());
+        assert!(sample_format_for_audio_bit_depth("pcm_s32le", 24).is_err());
+        assert!(sample_format_for_audio_bit_depth("wav", 24).is_err());
+        assert!(sample_format_for_audio_bit_depth("pcm_f32le", 16).is_err());
+        assert!(sample_format_for_audio_bit_depth("mp3", 16).is_err());
+        assert!(sample_format_for_audio_bit_depth("aac", 16).is_err());
+        assert!(sample_format_for_audio_bit_depth("wma", 16).is_err());
+        assert!(sample_format_for_audio_bit_depth("atrac3", 16).is_err());
+    }
 }

@@ -108,6 +108,11 @@ pub struct TranscodeArgs {
     #[arg(long)]
     pub channels: Option<u8>,
 
+    /// Requested integer audio output bit depth, e.g. 16 or 24 for FLAC/ALAC.
+    /// Must agree with an explicitly selected integer PCM codec.
+    #[arg(long)]
+    pub bit_depth: Option<u32>,
+
     /// Output video codec for video requests.
     #[arg(long)]
     pub video_codec: Option<String>,
@@ -229,6 +234,11 @@ pub struct PlanArgs {
 
     #[arg(long)]
     pub channels: Option<u8>,
+
+    /// Requested integer audio output bit depth, e.g. 16 or 24 for FLAC/ALAC.
+    /// Must agree with an explicitly selected integer PCM codec.
+    #[arg(long)]
+    pub bit_depth: Option<u32>,
 
     /// Output video codec for video requests.
     #[arg(long)]

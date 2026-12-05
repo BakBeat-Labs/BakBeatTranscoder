@@ -129,6 +129,7 @@ Useful flags:
 | `--bitrate <kbps>` | Requested audio bitrate. |
 | `--sample-rate <hz>` | Requested audio sample rate. Omit to preserve the source rate. MP3 requires a supported rate of 48 kHz or lower. |
 | `--channels <count>` | Requested channel count. Omit to preserve source when available. |
+| `--bit-depth <bits>` | Requested integer output depth. Omit to preserve existing source/toolchain behavior. FLAC/ALAC: 16 or 24. Integer PCM: must match the explicitly selected codec. |
 | `--video-codec <codec>` | Requested video codec. Required with `--media video`. |
 | `--video-bitrate <kbps>` | Requested video bitrate. |
 | `--width <px>` / `--height <px>` | Requested video dimensions. Omit to preserve source when available. |
@@ -138,6 +139,37 @@ Useful flags:
 | `--aac-priming 0` | Force zero-priming AAC-LC (inferred for `--container ipod --extension m4b`). |
 | `--no-skip` | Force an encode even if the source already matches the requested spec. |
 | `--json` | Emit NDJSON progress events on stdout. |
+
+### Explicit audio bit depth
+
+`--bit-depth` is an exact requested output property, not a lossy encoder input
+hint. When omitted, no extra encoder arguments are added and existing behavior
+is unchanged.
+
+Supported explicit combinations against the bundled FFmpeg toolchain:
+
+| Codec | Supported depths |
+| --- | --- |
+| FLAC | 16, 24 |
+| ALAC | 16, 24 |
+| `pcm_s16le` | 16 |
+| `pcm_s24le` | 24 |
+| `pcm_s32le` | 32 |
+| `wav` (pcm_s16le alias) | 16 |
+
+Explicit bit depth is rejected for MP3, AAC, Vorbis, Opus, WMA, ATRAC, ADPCM,
+floating-point PCM, and 32-bit FLAC/ALAC. Contradictory PCM requests such as
+`--codec pcm_s16le --bit-depth 24` are rejected rather than silently changing
+the codec.
+
+The requested depth participates in skip eligibility and graph identity and is
+verified against the measured artifact before publication and during standalone
+verification/resume.
+
+Reducing bit depth is not mathematically lossless. Increasing encoded bit
+depth does not restore precision that was previously discarded. BBT does not
+introduce a new dithering policy in this version; existing FFmpeg/toolchain
+behavior is preserved.
 
 ### `bbt probe`
 

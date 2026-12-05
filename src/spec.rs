@@ -27,6 +27,11 @@ pub struct TranscodeSpec {
     pub sample_rate_hz: Option<u32>,
     pub channels: Option<u8>,
 
+    /// Exact requested integer output bit depth. None preserves the existing
+    /// source/toolchain behavior and omits the field from serialized graphs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_bit_depth: Option<u32>,
+
     pub video_codec: Option<String>,
     pub video_bitrate_kbps: Option<u32>,
     pub width: Option<u32>,

@@ -136,6 +136,9 @@ impl MediaInfo {
                         .channels
                         .is_some_and(|channels| a.channels != Some(channels))
                     || spec
+                        .audio_bit_depth
+                        .is_some_and(|bits| a.bits_per_sample != Some(bits))
+                    || spec
                         .audio_bitrate_kbps
                         .is_some_and(|rate| a.bitrate_kbps != Some(rate))
                     || (spec.audio_bitrate_kbps.is_some() && requires_unverified_cbr(spec))
@@ -218,6 +221,7 @@ impl MediaInfo {
                     && spec.movflags.is_none()
                     && spec.audio_block_size.is_none()
                     && spec.aac_priming.is_none()
+                    && spec.audio_bit_depth.is_none()
             }
             // Media type mismatch — never a pass-through
             _ => false,
@@ -1026,6 +1030,7 @@ mod tests {
             audio_bitrate_kbps: Some(128),
             sample_rate_hz: Some(44100),
             channels: Some(2),
+            audio_bit_depth: None,
             video_codec: None,
             video_bitrate_kbps: None,
             width: None,
@@ -1080,6 +1085,40 @@ mod tests {
         assert!(!audio("m4b", "aac", 44100, 2, Some("HE-AAC"), Some(0)).already_matches_spec(&spec));
         assert!(!audio("m4b", "aac", 44100, 2, None, Some(0)).already_matches_spec(&spec));
         assert!(!audio("m4a", "aac", 44100, 2, Some("LC"), Some(0)).already_matches_spec(&spec));
+    }
+
+    #[test]
+    fn explicit_bit_depth_participates_in_skip_eligibility() {
+        let mut spec = TranscodeSpec {
+            container: "flac".into(),
+            extension: "flac".into(),
+            audio_codec: "flac".into(),
+            sample_rate_hz: Some(44100),
+            channels: Some(2),
+            audio_bit_depth: Some(16),
+            cbr: false,
+            preserve_artwork: true,
+            ..shuffle_spec()
+        };
+
+        let mut source = audio("flac", "flac", 44100, 2, None, None);
+        if let MediaInfo::Audio(info) = &mut source {
+            info.bits_per_sample = Some(16);
+        }
+        assert!(source.already_matches_spec(&spec));
+
+        if let MediaInfo::Audio(info) = &mut source {
+            info.bits_per_sample = Some(24);
+        }
+        assert!(!source.already_matches_spec(&spec));
+
+        if let MediaInfo::Audio(info) = &mut source {
+            info.bits_per_sample = None;
+        }
+        assert!(!source.already_matches_spec(&spec));
+
+        spec.audio_bit_depth = None;
+        assert!(source.already_matches_spec(&spec));
     }
 
     #[test]

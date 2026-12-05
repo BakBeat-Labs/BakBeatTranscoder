@@ -59,7 +59,7 @@ fn encode_and_publish(
     let mut artifact = adapter.encode_with_progress(&staged, progress)?;
 
     let scope = verification_scope_for_node(node);
-    let validation = validate_artifact_info(node, &artifact, scope, None);
+    let validation = validate_artifact_info(node, &artifact, scope, node.params.audio_bit_depth);
     if !validation.is_success() {
         return Err(AdapterError::EncodeFailed {
             path: output.clone(),

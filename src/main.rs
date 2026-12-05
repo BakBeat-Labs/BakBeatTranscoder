@@ -81,6 +81,7 @@ fn cmd_transcode(args: cli::TranscodeArgs, json: bool) -> Result<()> {
         args.bitrate,
         args.sample_rate,
         args.channels,
+        args.bit_depth,
         args.cbr,
         &args.video_codec,
         args.video_bitrate,
@@ -265,6 +266,7 @@ fn cmd_plan(args: cli::PlanArgs, json: bool) -> Result<()> {
         args.bitrate,
         args.sample_rate,
         args.channels,
+        args.bit_depth,
         args.cbr,
         &args.video_codec,
         args.video_bitrate,
@@ -760,6 +762,7 @@ fn resolve_transcode_spec(
     bitrate: Option<u32>,
     sample_rate: Option<u32>,
     channels: Option<u8>,
+    bit_depth: Option<u32>,
     cbr: bool,
     video_codec: &Option<String>,
     video_bitrate: Option<u32>,
@@ -785,6 +788,11 @@ fn resolve_transcode_spec(
             "--video-codec must be specified for --media video"
         ));
     }
+    if matches!(media, CliMediaType::Video) && bit_depth.is_some() {
+        return Err(anyhow::anyhow!(
+            "--bit-depth is only supported for audio output requests"
+        ));
+    }
     // container defaults to codec (e.g. --codec mp3 → container "mp3")
     let container = container.as_deref().unwrap_or(codec);
     // extension defaults to container (e.g. container "m4a" → extension "m4a")
@@ -800,6 +808,7 @@ fn resolve_transcode_spec(
         audio_bitrate_kbps: bitrate,
         sample_rate_hz: sample_rate,
         channels,
+        audio_bit_depth: bit_depth,
         video_codec: video_codec.clone(),
         video_bitrate_kbps: video_bitrate,
         width,
