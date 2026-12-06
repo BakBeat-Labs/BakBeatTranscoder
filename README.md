@@ -345,3 +345,26 @@ interface.
 Windows archives include
 `bakbeat-netmd-driver-corresponding-source.zip`, containing this project's
 helper source and the exact libwdi source used to build it.
+
+## Bundled toolchain licensing
+
+The full macOS, Windows, and Linux release profiles bundle a **GPL-3.0-or-later**
+FFmpeg/ffprobe build. The build enables `--enable-gpl`, `--enable-version3`,
+`--enable-libx264`, `--enable-libx265`, and `--enable-libxvid`; it does **not**
+enable `--enable-nonfree`.
+
+FFmpeg, ffprobe, atracdenc, and the Windows NetMD helper are separate
+executables. They are not linked into `bbt` or the BakBeat applications.
+
+The exact pinned sources, revisions, archive checksums, patches, configure
+lines, build scripts, binary manifests, SBOM, and license texts are recorded in:
+
+- `toolchain/toolchain.lock.json`
+- `THIRD-PARTY-LICENSES`
+- `SOURCE-OFFER.md`
+- `licenses/`
+
+Each full-platform release publishes a corresponding-source archive generated
+from the lock manifest. The source archive is the authoritative mechanism for
+obtaining, modifying, and rebuilding the covered tools. See
+`docs/testing/toolchain.md` for the validation gates.

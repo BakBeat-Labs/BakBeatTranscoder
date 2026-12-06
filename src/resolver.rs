@@ -110,10 +110,11 @@ impl ResolvedCapabilities {
             if let Some(video_codec) = &job.params.video_codec {
                 match self.adapters.get("ffmpeg") {
                     Some(adapter) if adapter.is_codec_available(video_codec) => {}
-                    Some(_) if video_codec == "xvid" => {
+                    Some(_) => {
                         errors.push(format!(
-                            "Bundled ffmpeg does not provide a libxvid encoder yet. \
+                            "Bundled ffmpeg does not provide the required encoder for video codec '{}' \
                              (file: {})",
+                            video_codec,
                             job.source_path.display()
                         ));
                     }
@@ -209,8 +210,9 @@ mod tests {
         let capabilities = capabilities_with_ffmpeg(false);
         let err = capabilities.validate_plan(&[gpx_mt861b_job()]).unwrap_err();
         assert!(
-            err.to_string()
-                .contains("Bundled ffmpeg does not provide a libxvid encoder yet."),
+            err.to_string().contains(
+                "Bundled ffmpeg does not provide the required encoder for video codec 'xvid'"
+            ),
             "unexpected error: {err}"
         );
     }

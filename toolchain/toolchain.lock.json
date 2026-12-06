@@ -1,0 +1,408 @@
+{
+  "schema_version": 1,
+  "profile": "full-gpl",
+  "description": "Authoritative full-feature toolchain for BakBeat Transcoder and downstream apps. Every source input is pinned to an immutable commit or checksum-verified archive.",
+  "license_expression": "GPL-3.0-or-later",
+  "ffmpeg": {
+    "version": "8.1",
+    "source": "https://ffmpeg.org/releases/ffmpeg-8.1.tar.xz",
+    "source_sha256": "b072aed6871998cce9b36e7774033105ca29e33632be5b6347f3206898e0756a",
+    "license": "GPL-3.0-or-later",
+    "license_text": "licenses/GPL-3.0.txt",
+    "configure": [
+      "--enable-static",
+      "--disable-shared",
+      "--disable-doc",
+      "--disable-debug",
+      "--enable-pthreads",
+      "--enable-version3",
+      "--disable-xlib",
+      "--disable-libxcb",
+      "--enable-ffmpeg",
+      "--enable-ffprobe",
+      "--enable-ffplay",
+      "--enable-gpl",
+      "--enable-libdav1d",
+      "--enable-libx264",
+      "--enable-libx265",
+      "--enable-libvpx",
+      "--enable-libopus",
+      "--enable-libfreetype",
+      "--enable-libharfbuzz",
+      "--enable-libfribidi",
+      "--enable-libass",
+      "--enable-libmp3lame",
+      "--enable-libxvid",
+      "--enable-libaom",
+      "--enable-libwebp",
+      "--enable-libopenjpeg",
+      "--enable-libtheora",
+      "--enable-libtwolame",
+      "--enable-libsoxr",
+      "--enable-libsnappy",
+      "--enable-libzimg",
+      "--enable-libxml2",
+      "--enable-libzmq"
+    ],
+    "forbidden_configure": [
+      "--enable-nonfree"
+    ],
+    "required_encoders": [
+      "libmp3lame",
+      "aac",
+      "flac",
+      "libopus",
+      "wmav2",
+      "alac",
+      "pcm_s16le",
+      "pcm_s16be",
+      "pcm_s24le",
+      "pcm_s32le",
+      "pcm_f32le",
+      "adpcm_ima_amv",
+      "libx264",
+      "libx265",
+      "mpeg4",
+      "mpeg2video",
+      "libxvid",
+      "mjpeg",
+      "libvpx",
+      "libvpx-vp9",
+      "vorbis",
+      "libaom-av1"
+    ],
+    "required_decoders": [
+      "h264",
+      "hevc",
+      "mpeg4",
+      "mpeg2video",
+      "aac",
+      "mp3",
+      "flac",
+      "alac",
+      "vorbis",
+      "opus",
+      "wmav2",
+      "pcm_s16le",
+      "pcm_s24le",
+      "pcm_s32le"
+    ],
+    "required_configure": [
+      "--enable-gpl",
+      "--enable-version3",
+      "--enable-libx264",
+      "--enable-libx265",
+      "--enable-libxvid"
+    ]
+  },
+  "ffmpeg_dependencies": [
+    {
+      "name": "x264",
+      "source": "https://code.videolan.org/videolan/x264.git",
+      "ref": "stable",
+      "revision": "b35605ace3ddf7c1a5d67a2eb553f034aef41d55",
+      "license": "GPL-2.0-or-later",
+      "relationship": "statically linked into FFmpeg"
+    },
+    {
+      "name": "x265",
+      "source": "https://bitbucket.org/multicoreware/x265_git.git",
+      "ref": "4.1",
+      "revision": "1d117bed4747758b51bd2c124d738527e30392cb",
+      "license": "GPL-2.0-or-later",
+      "relationship": "statically linked into FFmpeg"
+    },
+    {
+      "name": "xvidcore",
+      "source": "https://downloads.xvid.com/downloads/xvidcore-1.3.7.tar.bz2",
+      "ref": "1.3.7",
+      "source_sha256": "aeeaae952d4db395249839a3bd03841d6844843f5a4f84c271ff88f7aa1acff7",
+      "license": "GPL-2.0-or-later",
+      "relationship": "statically linked into FFmpeg"
+    },
+    {
+      "name": "zlib",
+      "source": "https://github.com/madler/zlib.git",
+      "ref": "v1.3.1",
+      "revision": "51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf",
+      "license": "Zlib",
+      "relationship": "statically linked into FFmpeg"
+    },
+    {
+      "name": "brotli",
+      "source": "https://github.com/google/brotli.git",
+      "ref": "v1.1.0",
+      "revision": "ed738e842d2fbdf2d6459e39267a633c4a9b2f5d",
+      "license": "MIT",
+      "relationship": "statically linked into FFmpeg"
+    },
+    {
+      "name": "bzip2",
+      "source": "https://gitlab.com/bzip2/bzip2.git",
+      "ref": "bzip2-1.0.8",
+      "revision": "6a8690fc8d26c815e798c588f796eabe9d684cf0",
+      "license": "bzip2-1.0.6",
+      "relationship": "statically linked into FFmpeg"
+    },
+    {
+      "name": "dav1d",
+      "source": "https://code.videolan.org/videolan/dav1d.git",
+      "ref": "1.5.2",
+      "revision": "c720f4d3556a01916324aea155555d3efba842e8",
+      "license": "BSD-2-Clause",
+      "relationship": "statically linked into FFmpeg"
+    },
+    {
+      "name": "fribidi",
+      "source": "https://github.com/fribidi/fribidi.git",
+      "ref": "v1.0.16",
+      "revision": "68162babff4f39c4e2dc164a5e825af93bda9983",
+      "license": "LGPL-2.1-or-later",
+      "relationship": "statically linked into FFmpeg"
+    },
+    {
+      "name": "freetype",
+      "source": "https://gitlab.freedesktop.org/freetype/freetype.git",
+      "ref": "VER-2-13-3",
+      "revision": "42608f77f20749dd6ddc9e0536788eaad70ea4b5",
+      "license": "FTL OR GPL-2.0-only",
+      "relationship": "statically linked into FFmpeg"
+    },
+    {
+      "name": "harfbuzz",
+      "source": "https://github.com/harfbuzz/harfbuzz.git",
+      "ref": "11.1.0",
+      "revision": "416e6b692132cef49edfa814c451aae2f5d84de5",
+      "license": "MIT",
+      "relationship": "statically linked into FFmpeg"
+    },
+    {
+      "name": "lame",
+      "source": "https://github.com/zlargon/lame.git",
+      "ref": "default-branch-at-lock-time",
+      "revision": "59a722d49e9f2bea65917dcdd17b94c710a02f0c",
+      "license": "LGPL-2.0-or-later",
+      "relationship": "statically linked into FFmpeg"
+    },
+    {
+      "name": "libass",
+      "source": "https://github.com/libass/libass.git",
+      "ref": "0.17.4",
+      "revision": "bbb3c7f1570a4a021e52683f3fbdf74fe492ae84",
+      "license": "ISC",
+      "relationship": "statically linked into FFmpeg"
+    },
+    {
+      "name": "libogg",
+      "source": "https://github.com/xiph/ogg.git",
+      "ref": "v1.3.6",
+      "revision": "be05b13e98b048f0b5a0f5fa8ce514d56db5f822",
+      "license": "BSD-3-Clause",
+      "relationship": "statically linked into FFmpeg"
+    },
+    {
+      "name": "libsoxr",
+      "source": "https://github.com/chirlu/soxr.git",
+      "ref": "0.1.3",
+      "revision": "945b592b70470e29f917f4de89b4281fbbd540c0",
+      "license": "LGPL-2.1-or-later",
+      "relationship": "statically linked into FFmpeg"
+    },
+    {
+      "name": "libtheora",
+      "source": "https://github.com/xiph/theora.git",
+      "ref": "v1.2.0alpha1",
+      "revision": "269c4ca99ab36ec855f8bb4d23cd38201d155bf2",
+      "license": "BSD-3-Clause",
+      "relationship": "statically linked into FFmpeg"
+    },
+    {
+      "name": "libvorbis",
+      "source": "https://github.com/xiph/vorbis.git",
+      "ref": "v1.3.7",
+      "revision": "0657aee69dec8508a0011f47f3b69d7538e9d262",
+      "license": "BSD-3-Clause",
+      "relationship": "statically linked into FFmpeg"
+    },
+    {
+      "name": "libvpx",
+      "source": "https://chromium.googlesource.com/webm/libvpx.git",
+      "ref": "v1.15.2",
+      "revision": "d168454ecd099805c675d4a98c66f4891373302a",
+      "license": "BSD-3-Clause",
+      "relationship": "statically linked into FFmpeg"
+    },
+    {
+      "name": "libwebp",
+      "source": "https://github.com/webmproject/libwebp.git",
+      "ref": "v1.5.0",
+      "revision": "a4d7a715337ded4451fec90ff8ce79728e04126c",
+      "license": "BSD-3-Clause",
+      "relationship": "statically linked into FFmpeg"
+    },
+    {
+      "name": "libxml2",
+      "source": "https://gitlab.gnome.org/GNOME/libxml2.git",
+      "ref": "v2.14.5",
+      "revision": "74f3154320df8950eceae4951975cc9dfc3a254d",
+      "license": "MIT",
+      "relationship": "statically linked into FFmpeg"
+    },
+    {
+      "name": "libzmq",
+      "source": "https://github.com/zeromq/libzmq.git",
+      "ref": "v4.3.5",
+      "revision": "622fc6dde99ee172ebaa9c8628d85a7a1995a21d",
+      "license": "MPL-2.0",
+      "relationship": "statically linked into FFmpeg"
+    },
+    {
+      "name": "openjpeg",
+      "source": "https://github.com/uclouvain/openjpeg.git",
+      "ref": "v2.5.3",
+      "revision": "210a8a5690d0da66f02d49420d7176a21ef409dc",
+      "license": "BSD-2-Clause",
+      "relationship": "statically linked into FFmpeg"
+    },
+    {
+      "name": "opus",
+      "source": "https://github.com/xiph/opus.git",
+      "ref": "v1.5.2",
+      "revision": "ddbe48383984d56acd9e1ab6a090c54ca6b735a6",
+      "license": "BSD-3-Clause",
+      "relationship": "statically linked into FFmpeg"
+    },
+    {
+      "name": "sdl2",
+      "source": "https://github.com/libsdl-org/SDL.git",
+      "ref": "release-2.32.10",
+      "revision": "5d249570393f7a37e037abf22cd6012a4cc56a71",
+      "license": "Zlib",
+      "relationship": "statically linked into FFmpeg ffplay (ffplay is not shipped)"
+    },
+    {
+      "name": "snappy",
+      "source": "https://github.com/google/snappy.git",
+      "ref": "1.2.2",
+      "revision": "6af9287fbdb913f0794d0148c6aa43b58e63c8e3",
+      "license": "BSD-3-Clause",
+      "relationship": "statically linked into FFmpeg"
+    },
+    {
+      "name": "twolame",
+      "source": "https://github.com/njh/twolame.git",
+      "ref": "0.4.0",
+      "revision": "bec4069996479aa1aa9d9e7fa32c33135b3a2047",
+      "license": "LGPL-2.1-or-later",
+      "relationship": "statically linked into FFmpeg"
+    },
+    {
+      "name": "zimg",
+      "source": "https://github.com/sekrit-twc/zimg.git",
+      "ref": "release-3.0.6",
+      "revision": "f819b14e8f39d1282400b0d9543e8ef73c1b2bbd",
+      "license": "WTFPL",
+      "relationship": "statically linked into FFmpeg"
+    },
+    {
+      "name": "aom",
+      "source": "https://aomedia.googlesource.com/aom",
+      "ref": "v3.12.1",
+      "revision": "10aece4157eb79315da205f39e19bf6ab3ee30d0",
+      "license": "BSD-2-Clause",
+      "relationship": "statically linked into FFmpeg"
+    }
+  ],
+  "tools": {
+    "atracdenc": {
+      "version": "0.2.3+cb170709",
+      "source": "https://github.com/dcherednik/atracdenc.git",
+      "ref": "master",
+      "revision": "cb170709f836cb43dc0312455188c791159d81dc",
+      "license": "LGPL-2.1",
+      "license_text": "licenses/LGPL-2.1.txt",
+      "static_dependencies": [
+        "libsndfile"
+      ],
+      "relationship": "separate executable invoked by bbt"
+    },
+    "libsndfile": {
+      "version": "1.2.2",
+      "source": "https://github.com/libsndfile/libsndfile.git",
+      "ref": "1.2.2",
+      "revision": "72f6af15e8f85157bd622ed45b979025828b7001",
+      "license": "LGPL-2.1-or-later",
+      "license_text": "licenses/LGPL-2.1.txt",
+      "relationship": "statically linked into atracdenc"
+    },
+    "libwdi": {
+      "version": "pinned",
+      "source": "https://github.com/pbatard/libwdi",
+      "revision": "30df0c0e051b0132c4b9ebed8c054bc8eb3aaaec",
+      "license": "LGPL-3.0-or-later",
+      "license_text": "licenses/LGPL-3.0.txt",
+      "relationship": "statically linked into the Windows NetMD driver helper"
+    }
+  },
+  "platforms": {
+    "macos-arm64": {
+      "build": "source",
+      "ffmpeg": "ffmpeg",
+      "fork": {
+        "source": "https://github.com/BakBeat-Labs/FFmpeg-arm-silicon.git",
+        "commit": "36624bd13388e1809e1e9728fbe6c22dc319e207",
+        "patches": [
+          "patches/ffmpeg-arm-silicon-enable-libaom.patch",
+          "patches/ffmpeg-arm-silicon-enable-libx265.patch",
+          "patches/ffmpeg-arm-silicon-lame-config-sub.patch"
+        ],
+        "ref": "add-libxvid"
+      },
+      "archive": "bbt-macos-arm64.tar.gz"
+    },
+    "linux-x86_64": {
+      "build": "prebuilt",
+      "source": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-06-12-40/ffmpeg-n8.1.4-4-g49be4137df-linux64-gpl-8.1.tar.xz",
+      "source_sha256": "8b309a5a7024eb1b5e34d2fed70a329f5194b50cdfbcd5b26ddff9f879a78089",
+      "ffmpeg_version": "n8.1.4-4-g49be4137df",
+      "license": "GPL-3.0-or-later",
+      "archive": "bbt-linux-x86_64.tar.gz",
+      "source_correspondence": {
+        "build_repo": "https://github.com/FFmpeg-Builds/FFmpeg-Builds.git",
+        "build_revision": "451e14d68f79cb7aa7916ff7f50961fc306ffb1f",
+        "build_tag": "autobuild-2026-12-06-12-40",
+        "ffmpeg_version": "n8.1.4-4-g49be4137df",
+        "ffmpeg_branch": "release/8.1",
+        "build_scripts_sha256": "2674e542dbb2a16706f85fe8662433e8a2ec03afe3446856768c8ce8abe138b8",
+        "references": "toolchain/btbn-source-references.json",
+        "ffmpeg_repo": "https://github.com/FFmpeg/FFmpeg.git",
+        "ffmpeg_commit": "49be4137df347c3f97f335e0eb09473d187201bd"
+      }
+    },
+    "windows-x86_64": {
+      "build": "prebuilt",
+      "source": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-06-12-40/ffmpeg-n8.1.4-4-g49be4137df-win64-gpl-8.1.zip",
+      "source_sha256": "8e01578448bbc41105c7d5f1d7310c1c20675cf44f84fee56522b56c8c76d34e",
+      "ffmpeg_version": "n8.1.4-4-g49be4137df",
+      "license": "GPL-3.0-or-later",
+      "archive": "bbt-windows-x86_64-unsigned.zip",
+      "source_correspondence": {
+        "build_repo": "https://github.com/FFmpeg-Builds/FFmpeg-Builds.git",
+        "build_revision": "451e14d68f79cb7aa7916ff7f50961fc306ffb1f",
+        "build_tag": "autobuild-2026-12-06-12-40",
+        "ffmpeg_version": "n8.1.4-4-g49be4137df",
+        "ffmpeg_branch": "release/8.1",
+        "build_scripts_sha256": "2674e542dbb2a16706f85fe8662433e8a2ec03afe3446856768c8ce8abe138b8",
+        "references": "toolchain/btbn-source-references.json",
+        "ffmpeg_repo": "https://github.com/FFmpeg/FFmpeg.git",
+        "ffmpeg_commit": "49be4137df347c3f97f335e0eb09473d187201bd"
+      }
+    }
+  },
+  "rust": {
+    "license": "MPL-2.0",
+    "license_text": "LICENSE",
+    "lockfile": "Cargo.lock",
+    "notice_source": "cargo metadata --locked --format-version 1"
+  }
+}

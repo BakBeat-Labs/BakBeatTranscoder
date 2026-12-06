@@ -1,0 +1,31 @@
+name: BtbN Corresponding Source
+on:
+  workflow_dispatch:
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Clone pinned BtbN build scripts
+        run: |
+          git clone https://github.com/FFmpeg-Builds/FFmpeg-Builds.git btbn
+          git -C btbn checkout 451e14d68f79cb7aa7916ff7f50961fc306ffb1f
+      - name: Download every BtbN stage source
+        working-directory: btbn
+        run: |
+          docker pull ghcr.io/ffmpeg-builds/ffmpeg-builds/base:latest
+          ./download.sh
+          ./util/clean_cache.sh || true
+      - name: Package BtbN correspondence
+        run: |
+          mkdir -p btbn-source
+          tar -czf btbn-source/btbn-build-scripts.tar.gz btbn
+          tar -czf btbn-source/btbn-download-cache.tar.gz -C btbn .cache/downloads
+          cp toolchain/btbn-source-references.json btbn-source/
+          cp toolchain/toolchain.lock.json btbn-source/
+          sha256sum btbn-source/* > btbn-source/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: btbn-corresponding-source
+          path: btbn-source/*
+          retention-days: 7

@@ -11,6 +11,7 @@
 //! Licensing note: calling FFmpeg as a subprocess does not create a derivative
 //! work under LGPL/GPL. Our MPL-2.0 code and FFmpeg remain separate programs.
 
+use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -31,29 +32,48 @@ const PROGRESS_THROTTLE: Duration = Duration::from_secs(1);
 
 pub struct FfmpegAdapter {
     binary: PathBuf,
-    /// Whether the active binary's `-encoders` output lists `libxvid`.
-    /// Not every FFmpeg build enables optional GPL encoders like Xvid, so
-    /// this is checked at runtime rather than assumed from the codec map.
-    has_libxvid: bool,
+    /// Encoders reported by the active binary's `-encoders` output. Codec
+    /// availability is a runtime fact: LGPL builds commonly omit x264/x265/xvid,
+    /// and a static codec map must never claim a capability the binary lacks.
+    available_encoders: HashSet<String>,
 }
 
 impl FfmpegAdapter {
     pub fn detect() -> Option<Self> {
         binaries::find_ffmpeg().map(|p| {
-            let has_libxvid = detect_libxvid(&p);
+            let available_encoders = detect_encoders(&p);
             Self {
                 binary: p,
-                has_libxvid,
+                available_encoders,
             }
         })
     }
 
     #[cfg(test)]
     pub(crate) fn for_testing(has_libxvid: bool) -> Self {
+        let mut available_encoders = all_mapped_encoder_names();
+        if !has_libxvid {
+            available_encoders.remove("libxvid");
+        }
         Self {
             binary: "/usr/bin/ffmpeg".into(),
-            has_libxvid,
+            available_encoders,
         }
+    }
+
+    /// Resolve the encoder name for a caller-facing codec. Vorbis prefers
+    /// libvorbis when the build provides it, and falls back to FFmpeg's native
+    /// `vorbis` encoder so a build without libvorbis remains truthful and usable.
+    fn ffmpeg_codec_name(&self, codec: &str) -> Result<&'static str, AdapterError> {
+        if codec == "vorbis" {
+            if self.available_encoders.contains("libvorbis") {
+                return Ok("libvorbis");
+            }
+            if self.available_encoders.contains("vorbis") {
+                return Ok("vorbis");
+            }
+        }
+        codec_to_ffmpeg(codec)
     }
 
     fn build_args(&self, node: &ExecutionNode) -> Result<Vec<String>, AdapterError> {
@@ -189,7 +209,7 @@ impl FfmpegAdapter {
         }
 
         // ── Audio track args ──────────────────────────────────────────────────
-        let ffmpeg_acodec = codec_to_ffmpeg(&p.audio_codec)?;
+        let ffmpeg_acodec = self.ffmpeg_codec_name(&p.audio_codec)?;
         args.extend(["-codec:a".into(), ffmpeg_acodec.into()]);
 
         if let Some(profile) = &p.audio_profile {
@@ -495,10 +515,9 @@ impl EncoderAdapter for FfmpegAdapter {
     }
 
     fn is_codec_available(&self, codec: &str) -> bool {
-        if codec == "xvid" {
-            return self.has_libxvid;
-        }
-        self.supported_output_codecs().contains(&codec)
+        self.ffmpeg_codec_name(codec)
+            .map(|encoder| self.available_encoders.contains(encoder))
+            .unwrap_or(false)
     }
 
     fn encode(&self, node: &ExecutionNode) -> Result<ArtifactInfo, AdapterError> {
@@ -1277,6 +1296,37 @@ mod tests {
     }
 
     #[test]
+    fn is_codec_available_gates_h264_on_runtime_encoder_detection() {
+        let mut without_x264 = FfmpegAdapter::for_testing(true);
+        without_x264.available_encoders.remove("libx264");
+        assert!(!without_x264.is_codec_available("h264"));
+        assert!(!without_x264.is_codec_available("avc"));
+        assert!(without_x264.is_codec_available("mpeg4"));
+    }
+
+    #[test]
+    fn vorbis_prefers_libvorbis_and_falls_back_to_native_vorbis() {
+        let preferred = FfmpegAdapter::for_testing(false);
+        assert!(preferred.is_codec_available("vorbis"));
+        assert_eq!(preferred.ffmpeg_codec_name("vorbis").unwrap(), "libvorbis");
+
+        let mut native_only = FfmpegAdapter::for_testing(false);
+        native_only.available_encoders.remove("libvorbis");
+        assert!(native_only.is_codec_available("vorbis"));
+        assert_eq!(native_only.ffmpeg_codec_name("vorbis").unwrap(), "vorbis");
+    }
+
+    #[test]
+    fn encoders_list_names_parses_table_after_separator() {
+        let sample = "\
+Encoders:\n V..... = Video\n A..... = Audio\n -------\n V....D libx264              H.264\n A....D aac                  AAC\n";
+        let names = encoders_list_names(sample);
+        assert!(names.contains("libx264"));
+        assert!(names.contains("aac"));
+        assert!(!names.contains("Video"));
+    }
+
+    #[test]
     fn detect_libxvid_true_when_encoders_list_contains_libxvid() {
         let sample = "\
 Encoders:
@@ -1630,23 +1680,70 @@ Encoders:
     }
 }
 
-/// Query the given FFmpeg binary's `-encoders` output for a `libxvid` line.
-/// Xvid is an optional GPL encoder many FFmpeg builds omit; the codec map
-/// alone can't tell us whether it's actually present.
-fn detect_libxvid(binary: &std::path::Path) -> bool {
+/// Query the active FFmpeg binary's encoder list.
+fn detect_encoders(binary: &std::path::Path) -> HashSet<String> {
     let output = match Command::new(binary).arg("-encoders").output() {
-        Ok(output) => output,
-        Err(_) => return false,
+        Ok(output) if output.status.success() => output,
+        _ => return HashSet::new(),
     };
-    encoders_list_has_libxvid(&String::from_utf8_lossy(&output.stdout))
+    encoders_list_names(&String::from_utf8_lossy(&output.stdout))
 }
 
-/// Parses `ffmpeg -encoders` output, checking for a `libxvid` entry.
-/// Each encoder line is `<6-char flags> <name> <description>`.
+/// Parse `ffmpeg -encoders` output. Each table line is
+/// `<6-char flags> <name> <description>` after the `------` separator.
+fn encoders_list_names(stdout: &str) -> HashSet<String> {
+    let mut names = HashSet::new();
+    let mut in_table = false;
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if !in_table {
+            if trimmed.starts_with("------") {
+                in_table = true;
+            }
+            continue;
+        }
+        if let Some(name) = trimmed.split_whitespace().nth(1) {
+            names.insert(name.to_string());
+        }
+    }
+    names
+}
+
+/// Test helper: every encoder reached by the production codec map.
+fn all_mapped_encoder_names() -> HashSet<String> {
+    [
+        "libmp3lame",
+        "aac",
+        "flac",
+        "libvorbis",
+        "vorbis",
+        "libopus",
+        "wmav2",
+        "alac",
+        "pcm_s16le",
+        "pcm_s16be",
+        "pcm_s24le",
+        "pcm_s32le",
+        "pcm_f32le",
+        "adpcm_ima_amv",
+        "libx264",
+        "libx265",
+        "mpeg4",
+        "mpeg2video",
+        "libxvid",
+        "mjpeg",
+        "libvpx",
+        "libvpx-vp9",
+        "libaom-av1",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect()
+}
+
+/// Compatibility helper retained for tests and diagnostics.
 fn encoders_list_has_libxvid(stdout: &str) -> bool {
-    stdout
-        .lines()
-        .any(|line| line.split_whitespace().nth(1) == Some("libxvid"))
+    encoders_list_names(stdout).contains("libxvid")
 }
 
 fn video_filter_with_legacy_sdr_tags(
