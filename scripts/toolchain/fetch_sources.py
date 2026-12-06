@@ -145,6 +145,13 @@ def main() -> int:
                 None,
                 sources,
             )
+            fetch_git(
+                "btbn-ffmpeg",
+                correspondence["ffmpeg_repo"],
+                correspondence["ffmpeg_commit"],
+                correspondence["ffmpeg_branch"],
+                sources,
+            )
             references = Path(correspondence["references"])
             if references.is_file():
                 shutil.copy2(references, sources / "BTBN-SOURCE-REFERENCES.json")

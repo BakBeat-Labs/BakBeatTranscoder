@@ -374,7 +374,9 @@
         "ffmpeg_version": "n8.1.4-4-g49be4137df",
         "ffmpeg_branch": "release/8.1",
         "build_scripts_sha256": "2674e542dbb2a16706f85fe8662433e8a2ec03afe3446856768c8ce8abe138b8",
-        "references": "toolchain/btbn-source-references.json"
+        "references": "toolchain/btbn-source-references.json",
+        "ffmpeg_repo": "https://github.com/FFmpeg/FFmpeg.git",
+        "ffmpeg_commit": "49be4137df347c3f97f335e0eb09473d187201bd"
       }
     },
     "windows-x86_64": {
@@ -391,7 +393,9 @@
         "ffmpeg_version": "n8.1.4-4-g49be4137df",
         "ffmpeg_branch": "release/8.1",
         "build_scripts_sha256": "2674e542dbb2a16706f85fe8662433e8a2ec03afe3446856768c8ce8abe138b8",
-        "references": "toolchain/btbn-source-references.json"
+        "references": "toolchain/btbn-source-references.json",
+        "ffmpeg_repo": "https://github.com/FFmpeg/FFmpeg.git",
+        "ffmpeg_commit": "49be4137df347c3f97f335e0eb09473d187201bd"
       }
     }
   },
