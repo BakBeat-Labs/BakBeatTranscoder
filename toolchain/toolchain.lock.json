@@ -67,8 +67,7 @@
       "libxvid",
       "mjpeg",
       "libvpx",
-      "libvpx-vp9",
-      "libaom-av1"
+      "libvpx-vp9"
     ],
     "required_decoders": [
       "h264",
@@ -92,6 +91,9 @@
       "--enable-libx264",
       "--enable-libx265",
       "--enable-libxvid"
+    ],
+    "optional_encoders": [
+      "libaom-av1"
     ]
   },
   "ffmpeg_dependencies": [

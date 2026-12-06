@@ -149,6 +149,10 @@ def main() -> int:
         for license_path in sorted(Path("licenses").glob("*.txt")):
             shutil.copy2(license_path, sources / license_path.name)
 
+        try:
+            run(["git", "archive", "--format=tar.gz", "-o", str(sources / "bbt-source.tar.gz"), "HEAD"])
+        except subprocess.CalledProcessError:
+            print("warning: bbt source archive unavailable (not a git checkout)", file=sys.stderr)
         (sources / "SOURCE-MANIFEST.json").write_text(json.dumps(manifest, indent=2) + "\n")
         instructions = [
             "BakBeat toolchain corresponding source",
