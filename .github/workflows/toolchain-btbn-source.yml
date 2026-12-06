@@ -14,9 +14,8 @@ jobs:
           git -C btbn checkout 451e14d68f79cb7aa7916ff7f50961fc306ffb1f
       - name: Download every BtbN stage source
         working-directory: btbn
-        env:
-          GITHUB_REPOSITORY: FFmpeg-Builds/FFmpeg-Builds
         run: |
+          sed -i 's|REPO="${GITHUB_REPOSITORY:-ffmpeg-builds/ffmpeg-builds}"|REPO="ffmpeg-builds/ffmpeg-builds"|' util/vars.sh
           docker pull ghcr.io/ffmpeg-builds/ffmpeg-builds/base:latest
           ./download.sh
           ./util/clean_cache.sh || true
