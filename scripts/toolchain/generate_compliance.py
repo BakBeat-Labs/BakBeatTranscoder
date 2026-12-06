@@ -29,6 +29,7 @@ def main() -> int:
     parser.add_argument("--platform", required=True)
     parser.add_argument("--output", default="dist/compliance")
     parser.add_argument("--bin-dir")
+    parser.add_argument("--license-dir")
     args = parser.parse_args()
 
     manifest = json.loads(Path(args.manifest).read_text())
@@ -37,7 +38,10 @@ def main() -> int:
     output.mkdir(parents=True, exist_ok=True)
 
     manifest_path = Path(args.manifest)
-    license_candidates = [manifest_path.parent / "licenses", Path("licenses")]
+    license_candidates = []
+    if args.license_dir:
+        license_candidates.append(Path(args.license_dir))
+    license_candidates.extend([manifest_path.parent / "licenses", Path("licenses")])
     license_dir = next(
         (candidate for candidate in license_candidates if any(candidate.glob("*.txt"))),
         None,
