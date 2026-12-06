@@ -50,7 +50,6 @@
       "libmp3lame",
       "aac",
       "flac",
-      "libvorbis",
       "libopus",
       "wmav2",
       "alac",
@@ -67,7 +66,8 @@
       "libxvid",
       "mjpeg",
       "libvpx",
-      "libvpx-vp9"
+      "libvpx-vp9",
+      "vorbis"
     ],
     "required_decoders": [
       "h264",
@@ -93,7 +93,8 @@
       "--enable-libxvid"
     ],
     "optional_encoders": [
-      "libaom-av1"
+      "libaom-av1",
+      "libvorbis"
     ]
   },
   "ffmpeg_dependencies": [

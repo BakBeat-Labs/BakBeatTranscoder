@@ -1,7 +1,8 @@
 # Bundled Vorbis encoder discrepancy
 
-**Status:** open, recorded during Slice 0 toolchain validation. Not fixed in
-this slice.
+**Status:** resolved in the 2026-12 toolchain remediation by runtime encoder
+selection: BBT prefers `libvorbis` and falls back to FFmpeg's native `vorbis`
+when the bundled build lacks `libvorbis`.
 
 ## Summary
 

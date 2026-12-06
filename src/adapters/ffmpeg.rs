@@ -61,6 +61,21 @@ impl FfmpegAdapter {
         }
     }
 
+    /// Resolve the encoder name for a caller-facing codec. Vorbis prefers
+    /// libvorbis when the build provides it, and falls back to FFmpeg's native
+    /// `vorbis` encoder so a build without libvorbis remains truthful and usable.
+    fn ffmpeg_codec_name(&self, codec: &str) -> Result<&'static str, AdapterError> {
+        if codec == "vorbis" {
+            if self.available_encoders.contains("libvorbis") {
+                return Ok("libvorbis");
+            }
+            if self.available_encoders.contains("vorbis") {
+                return Ok("vorbis");
+            }
+        }
+        codec_to_ffmpeg(codec)
+    }
+
     fn build_args(&self, node: &ExecutionNode) -> Result<Vec<String>, AdapterError> {
         self.build_args_with_output(node, &node.output_path)
     }
@@ -194,7 +209,7 @@ impl FfmpegAdapter {
         }
 
         // ── Audio track args ──────────────────────────────────────────────────
-        let ffmpeg_acodec = codec_to_ffmpeg(&p.audio_codec)?;
+        let ffmpeg_acodec = self.ffmpeg_codec_name(&p.audio_codec)?;
         args.extend(["-codec:a".into(), ffmpeg_acodec.into()]);
 
         if let Some(profile) = &p.audio_profile {
@@ -500,7 +515,7 @@ impl EncoderAdapter for FfmpegAdapter {
     }
 
     fn is_codec_available(&self, codec: &str) -> bool {
-        codec_to_ffmpeg(codec)
+        self.ffmpeg_codec_name(codec)
             .map(|encoder| self.available_encoders.contains(encoder))
             .unwrap_or(false)
     }
@@ -1290,6 +1305,18 @@ mod tests {
     }
 
     #[test]
+    fn vorbis_prefers_libvorbis_and_falls_back_to_native_vorbis() {
+        let preferred = FfmpegAdapter::for_testing(false);
+        assert!(preferred.is_codec_available("vorbis"));
+        assert_eq!(preferred.ffmpeg_codec_name("vorbis").unwrap(), "libvorbis");
+
+        let mut native_only = FfmpegAdapter::for_testing(false);
+        native_only.available_encoders.remove("libvorbis");
+        assert!(native_only.is_codec_available("vorbis"));
+        assert_eq!(native_only.ffmpeg_codec_name("vorbis").unwrap(), "vorbis");
+    }
+
+    #[test]
     fn encoders_list_names_parses_table_after_separator() {
         let sample = "\
 Encoders:\n V..... = Video\n A..... = Audio\n -------\n V....D libx264              H.264\n A....D aac                  AAC\n";
@@ -1689,6 +1716,7 @@ fn all_mapped_encoder_names() -> HashSet<String> {
         "aac",
         "flac",
         "libvorbis",
+        "vorbis",
         "libopus",
         "wmav2",
         "alac",
