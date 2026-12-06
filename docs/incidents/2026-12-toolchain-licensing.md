@@ -15,10 +15,10 @@ FFmpeg is a separate executable. The applications do not link FFmpeg/Libav.
 | Finding | Affected products/releases | Requirement | Corrective action | Verification | Status |
 |---|---|---|---|---|---|
 | macOS/BBT FFmpeg was GPL but notices said LGPL | BBT v1.1.0, v1.2.5, v1.3.1; BakBeatMac v1.0.0-v1.14.0; SyncMac | Accurate license/notice/source | Generated notices from locked manifest; added GPL text and source offer; pinned source inputs | `verify_toolchain.py` checks `ffmpeg -L`; generated `THIRD-PARTY-LICENSES` | Implemented |
-| macOS FFmpeg lacked libx265 | BBT/macOS, BakBeatMac, SyncMac | Preserve HEVC | Added BBT-owned patch enabling `--enable-libx265`; manifest requires it | Full macOS test build required | Implemented in workflow; build pending |
-| Windows FFmpeg disabled x264/x265/xvid | BBT Windows, SyncWin | Preserve H.264/HEVC/Xvid | Replaced latest LGPL download with pinned BtbN 8.1 GPL archive + SHA-256 | Windows workflow gate + build required | Implemented in workflow; build pending |
+| macOS FFmpeg lacked libx265 | BBT/macOS, BakBeatMac, SyncMac | Preserve HEVC | Added BBT-owned patch enabling `--enable-libx265`; manifest requires it | macOS full build passed FFmpeg; final validation build in progress | Implemented |
+| Windows FFmpeg disabled x264/x265/xvid | BBT Windows, SyncWin | Preserve H.264/HEVC/Xvid | Replaced latest LGPL download with pinned BtbN 8.1 GPL archive + SHA-256 | Windows run 47692003717 passed build, functional encoder smoke, compliance, and source generation | Implemented; verified |
 | BBT advertised static codec capabilities | All BBT callers | Runtime-accurate capabilities | FFmpeg adapter now parses `-encoders`; all codec availability checks use actual encoder names; Vorbis prefers libvorbis and falls back to native vorbis | `cargo test --locked --bins` (93 passed) | Implemented |
-| atracdenc/libsndfile unpinned and mislicensed | macOS/Windows/BBT/Sync | Exact source and LGPL obligations | Pinned atracdenc 0.2.3+cb170709 and libsndfile 1.2.2; manifest records LGPL-2.1; source bundle includes both | Manifest validation; build pending | Implemented in workflow; build pending |
+| atracdenc/libsndfile unpinned and mislicensed | macOS/Windows/BBT/Sync | Exact source and LGPL obligations | Pinned atracdenc 0.2.3+cb170709 and libsndfile 1.2.2; manifest records LGPL-2.1; source bundle includes both | Linux run 47689514196 and Windows run 47692003717 passed | Implemented; verified |
 | Downstream apps carried unverified binaries | BakBeatMac, SyncMac, SyncWin | Hash/capability/compliance checks | Central manifest and downstream verification requirements added | Downstream integration pending | In progress |
 | Historical releases lack corresponding source | v1.1.0/v1.2.5/v1.3.1; BakBeat tags; Sync current | Historical source/notices/cure | Historical inventory and source recovery documented; release withdrawal not authorized | See historical section | Owner decision required |
 | Store channels may conflict with GPL/full profile | Mac App Store, Microsoft Store | Channel-specific terms | Direct full-GPL profile implemented; store profile/terms unresolved | Owner/legal decision required | Blocked on owner decision |
@@ -41,3 +41,18 @@ Exact historical dependency commits for old prebuilt binaries and atracdenc/libs
 2. Whether to publish corrective releases, notices, or source offers for historical distributions.
 3. Whether to withdraw or replace historical assets (not done without approval).
 4. Legal review of store terms, EULAs, and corresponding-source language where the technical record is complete but the terms are not dispositive.
+
+## Build evidence
+
+- Linux full toolchain, run `47689514196`: passed strict distribution validation, packaged smoke, compliance generation, and source generation.
+  - ffmpeg `783511ae71511d5559dafcd6f14ae1b7153372afe4f56d2643948c5c2bf4c0bc`
+  - atracdenc `4d3afe52a170648ee88b7a835ff0006fa7a0de60d0f5cb5b2be4056ecd700f82`
+  - bbt `7946f5732f082e9b749bb99c6859ee097e3c9ad309c4873c72bcfb6454f76ce8`
+- Windows full toolchain, run `47692003717`: passed build, functional x264/x265/xvid smoke, compliance, and source generation.
+  - ffmpeg `ffbc63d7221c7965ee88e88107823cec2f52176ae7d3cf152a82bcd9b18a5276`
+  - atracdenc `9bb85b437e859302006131fdc4f42f1e5855f38636bdc0ecf790797a14535ca9`
+  - bbt `09b0a7e268d5653e73f75776f4156d488fcfdee460432ccc1fe86482993f4119`
+- Final macOS corresponding-source bundle generated locally from `c99e06c`:
+  - `bbt-toolchain-full-gpl-macos-arm64-SOURCE.tar.gz`
+  - SHA-256 `8605467e8cefeb0f5d82b64a60a97b751fbff60e13566d589c724ec0b810f3a5`
+- Downstream SyncWin branch `remediation/toolchain-licensing` commit `e67c570` carries the final verified Windows tools and generated compliance materials.
