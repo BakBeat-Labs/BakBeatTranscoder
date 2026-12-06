@@ -63,6 +63,7 @@ jobs:
           $prefix = Join-Path $env:GITHUB_WORKSPACE "libsndfile-install"
           cmake -S libsndfile-src -B libsndfile-build `
             -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 `
             -DBUILD_SHARED_LIBS=OFF `
             -DENABLE_EXTERNAL_LIBS=OFF `
             -DCMAKE_INSTALL_PREFIX="$prefix"
@@ -72,13 +73,17 @@ jobs:
       - name: Build pinned atracdenc
         shell: pwsh
         run: |
-          git clone --quiet --depth 1 --branch 0.2.3 --recurse-submodules https://github.com/dcherednik/atracdenc.git atracdenc-src
+          git clone --quiet --filter=blob:none --no-checkout https://github.com/dcherednik/atracdenc.git atracdenc-src
+          git -C atracdenc-src fetch --quiet --depth 1 origin cb170709f836cb43dc0312455188c791159d81dc
+          git -C atracdenc-src checkout --quiet --detach FETCH_HEAD
+          git -C atracdenc-src submodule update --init --recursive --depth 1
           $rev = git -C atracdenc-src rev-parse HEAD
-          if ($rev -ne "ec98d6e3fa68565ffd524b869ee7d7918b7d52e7") {
+          if ($rev -ne "cb170709f836cb43dc0312455188c791159d81dc") {
             throw "atracdenc revision mismatch: $rev"
           }
           cmake -S atracdenc-src -B atracdenc-build `
             -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 `
             -DCMAKE_PREFIX_PATH="$env:GITHUB_WORKSPACE\libsndfile-install"
           cmake --build atracdenc-build --config Release
           $bin = Get-ChildItem atracdenc-build -Recurse -Filter atracdenc.exe |
@@ -103,6 +108,7 @@ jobs:
             --ffmpeg dist/ffmpeg.exe `
             --ffprobe dist/ffprobe.exe `
             --atracdenc dist/atracdenc.exe `
+            --bbt dist/bbt.exe `
             --json-out dist/toolchain-verification.json
 
       - name: Strict distribution validation

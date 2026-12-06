@@ -278,6 +278,7 @@ def main() -> int:
     parser.add_argument("--ffmpeg")
     parser.add_argument("--ffprobe")
     parser.add_argument("--atracdenc")
+    parser.add_argument("--bbt")
     parser.add_argument("--json-out")
     parser.add_argument("--manifest-only", action="store_true")
     args = parser.parse_args()
@@ -290,10 +291,12 @@ def main() -> int:
         "manifest_valid": True,
     }
 
+    platform_record = None
     if args.platform:
         if args.platform not in manifest.get("platforms", {}):
             fail(f"unknown platform: {args.platform}")
-        report["platform_record"] = manifest["platforms"][args.platform]
+        platform_record = manifest["platforms"][args.platform]
+        report["platform_record"] = platform_record
 
     if not args.manifest_only:
         if not args.ffmpeg:
@@ -303,6 +306,23 @@ def main() -> int:
             report["ffprobe"] = {"path": args.ffprobe, "sha256": sha256(Path(args.ffprobe))}
         if args.atracdenc:
             report["atracdenc"] = inspect_tool(Path(args.atracdenc), "atracdenc")
+        if args.bbt:
+            report["bbt"] = {"path": args.bbt, "sha256": sha256(Path(args.bbt))}
+        expected = (platform_record or {}).get("binaries", {})
+        supplied = {
+            "ffmpeg": args.ffmpeg,
+            "ffprobe": args.ffprobe,
+            "atracdenc": args.atracdenc,
+            "bbt": args.bbt,
+        }
+        for name, expected_hash in expected.items():
+            path = supplied.get(name)
+            if not path:
+                fail(f"manifest expects a {name} hash but no --{name} path was supplied")
+            actual_hash = sha256(Path(path))
+            if actual_hash != expected_hash:
+                fail(f"{name}: binary hash {actual_hash} does not match manifest {expected_hash}")
+            report.setdefault("matched_binary_hashes", {})[name] = actual_hash
 
     if args.json_out:
         Path(args.json_out).write_text(json.dumps(report, indent=2) + "\n")

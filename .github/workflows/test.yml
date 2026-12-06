@@ -168,6 +168,7 @@ jobs:
           test "$(git -C libsndfile-src rev-parse HEAD)" = "72f6af15e8f85157bd622ed45b979025828b7001"
           cmake -S libsndfile-src -B libsndfile-build \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
             -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
             -DBUILD_SHARED_LIBS=OFF \
@@ -176,8 +177,11 @@ jobs:
           cmake --build libsndfile-build
           cmake --install libsndfile-build
 
-          git clone --quiet --depth 1 --branch 0.2.3 --recurse-submodules https://github.com/dcherednik/atracdenc.git atracdenc-src
-          test "$(git -C atracdenc-src rev-parse HEAD)" = "ec98d6e3fa68565ffd524b869ee7d7918b7d52e7"
+          git clone --quiet --filter=blob:none --no-checkout https://github.com/dcherednik/atracdenc.git atracdenc-src
+          git -C atracdenc-src fetch --quiet --depth 1 origin cb170709f836cb43dc0312455188c791159d81dc
+          git -C atracdenc-src checkout --quiet --detach FETCH_HEAD
+          git -C atracdenc-src submodule update --init --recursive --depth 1
+          test "$(git -C atracdenc-src rev-parse HEAD)" = "cb170709f836cb43dc0312455188c791159d81dc"
           cmake -S atracdenc-src -B atracdenc-build \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_OSX_ARCHITECTURES="arm64" \
@@ -195,10 +199,27 @@ jobs:
       - name: Build atracdenc (Linux)
         if: matrix.platform == 'linux-x86_64'
         run: |
-          sudo apt-get install -y cmake build-essential libsndfile1-dev
-          git clone --quiet --depth 1 --branch 0.2.3 --recurse-submodules https://github.com/dcherednik/atracdenc.git atracdenc-src
-          test "$(git -C atracdenc-src rev-parse HEAD)" = "ec98d6e3fa68565ffd524b869ee7d7918b7d52e7"
-          cmake -S atracdenc-src -B atracdenc-build -DCMAKE_BUILD_TYPE=Release
+          sudo apt-get update
+          sudo apt-get install -y cmake build-essential
+          git clone --quiet --depth 1 --branch 1.2.2 https://github.com/libsndfile/libsndfile.git libsndfile-src
+          test "$(git -C libsndfile-src rev-parse HEAD)" = "72f6af15e8f85157bd622ed45b979025828b7001"
+          cmake -S libsndfile-src -B libsndfile-build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DENABLE_EXTERNAL_LIBS=OFF \
+            -DCMAKE_INSTALL_PREFIX="$PWD/libsndfile-install"
+          cmake --build libsndfile-build
+          cmake --install libsndfile-build
+          git clone --quiet --filter=blob:none --no-checkout https://github.com/dcherednik/atracdenc.git atracdenc-src
+          git -C atracdenc-src fetch --quiet --depth 1 origin cb170709f836cb43dc0312455188c791159d81dc
+          git -C atracdenc-src checkout --quiet --detach FETCH_HEAD
+          git -C atracdenc-src submodule update --init --recursive --depth 1
+          test "$(git -C atracdenc-src rev-parse HEAD)" = "cb170709f836cb43dc0312455188c791159d81dc"
+          cmake -S atracdenc-src -B atracdenc-build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+            -DCMAKE_PREFIX_PATH="$PWD/libsndfile-install"
           cmake --build atracdenc-build --config Release
           BIN=$(find atracdenc-build -name "atracdenc" -not -name "*.cmake" -type f | head -1)
           cp "$BIN" dist/atracdenc
@@ -217,6 +238,7 @@ jobs:
             --ffmpeg dist/ffmpeg \
             --ffprobe dist/ffprobe \
             --atracdenc dist/atracdenc \
+            --bbt dist/bbt \
             --json-out dist/toolchain-verification.json
 
       - name: Strict distribution validation

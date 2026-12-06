@@ -306,10 +306,10 @@
   ],
   "tools": {
     "atracdenc": {
-      "version": "0.2.3",
+      "version": "0.2.3+cb170709",
       "source": "https://github.com/dcherednik/atracdenc.git",
-      "ref": "0.2.3",
-      "revision": "ec98d6e3fa68565ffd524b869ee7d7918b7d52e7",
+      "ref": "master",
+      "revision": "cb170709f836cb43dc0312455188c791159d81dc",
       "license": "LGPL-2.1",
       "license_text": "licenses/LGPL-2.1.txt",
       "static_dependencies": [
@@ -344,7 +344,8 @@
         "commit": "36624bd13388e1809e1e9728fbe6c22dc319e207",
         "patches": [
           "patches/ffmpeg-arm-silicon-enable-libx265.patch"
-        ]
+        ],
+        "ref": "add-libxvid"
       },
       "archive": "bbt-macos-arm64.tar.gz"
     },

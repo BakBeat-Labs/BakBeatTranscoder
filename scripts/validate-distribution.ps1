@@ -21,6 +21,16 @@ foreach ($tool in @("bbt.exe", "ffmpeg.exe", "ffprobe.exe", "atracdenc.exe")) {
     }
 }
 
+foreach ($required in @("LICENSE", "THIRD-PARTY-LICENSES", "SOURCE-OFFER.md", "GPL-3.0.txt", "LGPL-2.1.txt", "LGPL-3.0.txt")) {
+    $path = Join-Path $Dist $required
+    if (-not (Test-Path $path -PathType Leaf)) {
+        throw "missing compliance file: $path"
+    }
+}
+if (-not (Select-String -Path (Join-Path $Dist "THIRD-PARTY-LICENSES") -Pattern "GPL-3.0-or-later" -Quiet)) {
+    throw "THIRD-PARTY-LICENSES does not describe the GPL profile"
+}
+
 Remove-Item Env:BBT_FFMPEG_PATH -ErrorAction SilentlyContinue
 Remove-Item Env:BBT_FFPROBE_PATH -ErrorAction SilentlyContinue
 Remove-Item Env:BBT_ATRACDENC_PATH -ErrorAction SilentlyContinue
@@ -47,6 +57,20 @@ try {
     & (Join-Path $Dist "bbt.exe") --version
     & (Join-Path $Dist "ffmpeg.exe") -hide_banner -version | Select-Object -First 6
     & (Join-Path $Dist "ffprobe.exe") -hide_banner -version | Select-Object -First 2
+
+    $x264 = Join-Path $Work "x264.mp4"
+    $x265 = Join-Path $Work "x265.mp4"
+    $xvid = Join-Path $Work "xvid.avi"
+    & (Join-Path $Dist "ffmpeg.exe") -v error -y -f lavfi -i "testsrc=size=64x64:rate=1" -frames:v 1 -c:v libx264 -preset ultrafast -pix_fmt yuv420p $x264
+    if ($LASTEXITCODE -ne 0) { throw "libx264 functional encode failed" }
+    & (Join-Path $Dist "ffmpeg.exe") -v error -y -f lavfi -i "testsrc=size=64x64:rate=1" -frames:v 1 -c:v libx265 -preset ultrafast -x265-params log-level=error -pix_fmt yuv420p $x265
+    if ($LASTEXITCODE -ne 0) { throw "libx265 functional encode failed" }
+    & (Join-Path $Dist "ffmpeg.exe") -v error -y -f lavfi -i "testsrc=size=64x64:rate=1" -frames:v 1 -c:v libxvid -q:v 5 $xvid
+    if ($LASTEXITCODE -ne 0) { throw "libxvid functional encode failed" }
+    if ((( & (Join-Path $Dist "ffprobe.exe") -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 $x264) | Out-String).Trim() -ne "h264") { throw "x264 output codec mismatch" }
+    if ((( & (Join-Path $Dist "ffprobe.exe") -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 $x265) | Out-String).Trim() -ne "hevc") { throw "x265 output codec mismatch" }
+    if ((( & (Join-Path $Dist "ffprobe.exe") -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 $xvid) | Out-String).Trim() -ne "mpeg4") { throw "xvid output codec mismatch" }
+    Write-Host "x264/x265/xvid functional encode: ok"
 
     $checkPath = Join-Path $Work "check.json"
     & (Join-Path $Dist "bbt.exe") check --json | Out-File -Encoding utf8 $checkPath

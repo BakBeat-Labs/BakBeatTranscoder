@@ -43,13 +43,28 @@ def download(url: str, destination: Path, expected: str) -> None:
         raise SystemExit(f"checksum mismatch for {url}: expected {expected}, got {actual}")
 
 
-def fetch_git(name: str, url: str, revision: str, destination: Path) -> None:
+def fetch_git(name: str, url: str, revision: str, ref: str | None, destination: Path) -> None:
     target = destination / name
     if target.exists():
         shutil.rmtree(target)
     run(["git", "clone", "--quiet", "--filter=blob:none", "--no-checkout", url, str(target)])
-    run(["git", "fetch", "--quiet", "--depth", "1", "origin", revision], cwd=target)
-    run(["git", "checkout", "--quiet", "--detach", revision], cwd=target)
+    fetched = False
+    # Prefer the immutable revision. This is what makes the bundle reproducible
+    # even when the upstream branch has moved since the lock was written.
+    try:
+        run(["git", "fetch", "--quiet", "--depth", "1", "origin", revision], cwd=target)
+        run(["git", "checkout", "--quiet", "--detach", "FETCH_HEAD"], cwd=target)
+        fetched = True
+    except subprocess.CalledProcessError:
+        fetched = False
+    if not fetched and ref and ref not in {"default-branch-at-lock-time"}:
+        run(["git", "fetch", "--quiet", "--depth", "1", "origin", ref], cwd=target)
+        run(["git", "checkout", "--quiet", "--detach", "FETCH_HEAD"], cwd=target)
+    actual = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=target, capture_output=True, text=True, check=True
+    ).stdout.strip()
+    if actual != revision:
+        raise SystemExit(f"{name}: checked out {actual}, expected {revision}")
     # atracdenc and a few FFmpeg dependencies use submodules.
     submodules = subprocess.run(
         ["git", "submodule", "status"], cwd=target, capture_output=True, text=True, check=False
@@ -110,7 +125,7 @@ def main() -> int:
                 continue
             seen.add(key)
             if revision:
-                fetch_git(name, source, revision, sources)
+                fetch_git(name, source, revision, entry.get("ref"), sources)
             elif archive_sha:
                 suffix = ".tar.xz" if source.endswith(".tar.xz") else ".tar.bz2" if source.endswith(".tar.bz2") else ".bin"
                 download(source, sources / f"{name}{suffix}", archive_sha)

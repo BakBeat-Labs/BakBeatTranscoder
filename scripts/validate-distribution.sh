@@ -20,6 +20,17 @@ for tool in bbt ffmpeg ffprobe atracdenc; do
     fi
 done
 
+for required in LICENSE THIRD-PARTY-LICENSES SOURCE-OFFER.md GPL-3.0.txt LGPL-2.1.txt LGPL-3.0.txt; do
+    if [[ ! -f "$DIST/$required" ]]; then
+        echo "missing compliance file: $DIST/$required" >&2
+        exit 1
+    fi
+done
+if ! grep -q "GPL-3.0-or-later" "$DIST/THIRD-PARTY-LICENSES"; then
+    echo "THIRD-PARTY-LICENSES does not describe the GPL profile" >&2
+    exit 1
+fi
+
 # Prove executable-relative discovery, not ambient overrides.
 unset BBT_FFMPEG_PATH BBT_FFPROBE_PATH BBT_ATRACDENC_PATH BBT_ATRACENC_PATH
 
@@ -52,6 +63,18 @@ PY
 "$DIST/bbt" --version
 "$DIST/ffmpeg" -hide_banner -version | sed -n '1,6p'
 "$DIST/ffprobe" -hide_banner -version | sed -n '1,2p'
+
+# Exercise the actual advertised encoders, not just the encoder listing.
+"$DIST/ffmpeg" -v error -y -f lavfi -i "testsrc=size=64x64:rate=1" -frames:v 1 \
+    -c:v libx264 -preset ultrafast -pix_fmt yuv420p "$WORK/x264.mp4"
+"$DIST/ffmpeg" -v error -y -f lavfi -i "testsrc=size=64x64:rate=1" -frames:v 1 \
+    -c:v libx265 -preset ultrafast -x265-params log-level=error -pix_fmt yuv420p "$WORK/x265.mp4"
+"$DIST/ffmpeg" -v error -y -f lavfi -i "testsrc=size=64x64:rate=1" -frames:v 1 \
+    -c:v libxvid -q:v 5 "$WORK/xvid.avi"
+[[ "$("$DIST/ffprobe" -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 "$WORK/x264.mp4")" == "h264" ]]
+[[ "$("$DIST/ffprobe" -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 "$WORK/x265.mp4")" == "hevc" ]]
+[[ "$("$DIST/ffprobe" -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 "$WORK/xvid.avi")" == "mpeg4" ]]
+echo "x264/x265/xvid functional encode: ok"
 
 "$DIST/bbt" check --json > "$WORK/check.json"
 python3 - "$DIST" "$WORK/check.json" <<'PY'
