@@ -122,6 +122,16 @@ jobs:
           $env:PATH = "${{ github.workspace }}\dist;$env:PATH"
           cargo test --locked -- --nocapture
 
+      - name: Generate compliance materials
+        shell: pwsh
+        run: |
+          Copy-Item LICENSE dist\LICENSE
+          python scripts/toolchain/generate_compliance.py `
+            --manifest toolchain/toolchain.lock.json `
+            --platform windows-x86_64 `
+            --output dist `
+            --bin-dir dist
+
       - name: Packaged distribution smoke test
         shell: pwsh
         run: pwsh -NoProfile -File scripts/validate-distribution.ps1 -Dist dist
@@ -149,16 +159,6 @@ jobs:
             -DistDirectory dist `
             -WorkDirectory "$env:GITHUB_WORKSPACE\build-netmd-libwdi" `
             -WdkDirectory "$env:RUNNER_TEMP\wdf-redist\Windows Kits\8.0"
-
-      - name: Generate compliance materials
-        shell: pwsh
-        run: |
-          Copy-Item LICENSE dist\LICENSE
-          python scripts/toolchain/generate_compliance.py `
-            --manifest toolchain/toolchain.lock.json `
-            --platform windows-x86_64 `
-            --output dist `
-            --bin-dir dist
 
       - name: Package unsigned archive
         shell: pwsh

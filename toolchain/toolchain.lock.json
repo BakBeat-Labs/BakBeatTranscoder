@@ -345,7 +345,8 @@
         "source": "https://github.com/BakBeat-Labs/FFmpeg-arm-silicon.git",
         "commit": "36624bd13388e1809e1e9728fbe6c22dc319e207",
         "patches": [
-          "patches/ffmpeg-arm-silicon-enable-libx265.patch"
+          "patches/ffmpeg-arm-silicon-enable-libx265.patch",
+          "patches/ffmpeg-arm-silicon-lame-config-sub.patch"
         ],
         "ref": "add-libxvid"
       },

@@ -131,8 +131,9 @@ jobs:
             https://github.com/BakBeat-Labs/FFmpeg-arm-silicon.git \
             ffmpeg-arm-silicon
           test "$(git -C ffmpeg-arm-silicon rev-parse HEAD)" = "$FFMPEG_FORK_COMMIT"
-          git -C ffmpeg-arm-silicon apply \
-            "$GITHUB_WORKSPACE/patches/ffmpeg-arm-silicon-enable-libx265.patch"
+          for patch in "$GITHUB_WORKSPACE"/patches/ffmpeg-arm-silicon-*.patch; do
+            git -C ffmpeg-arm-silicon apply "$patch"
+          done
           VERIFY_CALLS=$(grep -RIl "verify-static-suite" ffmpeg-arm-silicon/scripts)
           test -n "$VERIFY_CALLS"
           perl -0pi -e 's@(\n[^\n]*verify-static-suite[^\n]*\n)@\nBBT_SCRIPT_DIR="\$(cd "\$(dirname "\${BASH_SOURCE[0]}")" && pwd)"\necho "[bbt] deleting Xvid shared libraries before static verification" >&2\nfind "\$BBT_SCRIPT_DIR/../local-static" -name "libxvidcore*.dylib" -print -delete\n$1@' $VERIFY_CALLS
@@ -289,6 +290,15 @@ jobs:
           export PATH="$PWD/dist:$PATH"
           cargo test --locked -- --nocapture
 
+      - name: Generate compliance materials
+        run: |
+          cp LICENSE dist/LICENSE
+          python3 scripts/toolchain/generate_compliance.py \
+            --manifest toolchain/toolchain.lock.json \
+            --platform "${{ matrix.platform }}" \
+            --output dist \
+            --bin-dir dist
+
       - name: Packaged distribution smoke test
         run: bash scripts/validate-distribution.sh dist
 
@@ -364,15 +374,6 @@ jobs:
           # For standalone binaries, Gatekeeper verifies notarization online.
 
       # ── Bundle license files ───────────────────────────────────────────────
-
-      - name: Generate compliance materials
-        run: |
-          cp LICENSE dist/LICENSE
-          python3 scripts/toolchain/generate_compliance.py \
-            --manifest toolchain/toolchain.lock.json \
-            --platform "${{ matrix.platform }}" \
-            --output dist \
-            --bin-dir dist
 
       # ── Package ────────────────────────────────────────────────────────────
 

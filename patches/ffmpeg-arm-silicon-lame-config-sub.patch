@@ -1,0 +1,53 @@
+diff --git a/scripts/build-deps/lame.sh b/scripts/build-deps/lame.sh
+index 5ba4a0f..79edfdb 100755
+--- a/scripts/build-deps/lame.sh
++++ b/scripts/build-deps/lame.sh
+@@ -45,38 +45,16 @@ step "prepare build system"
+ say "keeping bundled configure"
+ say "refreshing config.sub and config.guess"
+ 
+-CONFIG_SUB_SRC=""
+-CONFIG_GUESS_SRC=""
+-
+-for candidate in \
+-  "/opt/homebrew/share/automake-1.18/config.sub" \
+-  "/opt/homebrew/share/automake-1.17/config.sub" \
+-  "/opt/homebrew/share/automake-1.16/config.sub" \
+-  "/usr/local/share/automake-1.18/config.sub" \
+-  "/usr/local/share/automake-1.17/config.sub" \
+-  "/usr/local/share/automake-1.16/config.sub"
+-do
+-  if [ -f "$candidate" ]; then
+-    CONFIG_SUB_SRC="$candidate"
+-    break
+-  fi
+-done
+-
+-for candidate in \
+-  "/opt/homebrew/share/automake-1.18/config.guess" \
+-  "/opt/homebrew/share/automake-1.17/config.guess" \
+-  "/opt/homebrew/share/automake-1.16/config.guess" \
+-  "/usr/local/share/automake-1.18/config.guess" \
+-  "/usr/local/share/automake-1.17/config.guess" \
+-  "/usr/local/share/automake-1.16/config.guess"
+-do
+-  if [ -f "$candidate" ]; then
+-    CONFIG_GUESS_SRC="$candidate"
+-    break
+-  fi
+-done
+-
+-if [ -z "$CONFIG_SUB_SRC" ] || [ -z "$CONFIG_GUESS_SRC" ]; then
++AUTOMAKE_LIBDIR="$(PATH="$ORIGINAL_PATH" automake --print-libdir 2>/dev/null || true)"
++CONFIG_SUB_SRC="${AUTOMAKE_LIBDIR:+$AUTOMAKE_LIBDIR/config.sub}"
++CONFIG_GUESS_SRC="${AUTOMAKE_LIBDIR:+$AUTOMAKE_LIBDIR/config.guess}"
++
++if [ ! -f "$CONFIG_SUB_SRC" ] || [ ! -f "$CONFIG_GUESS_SRC" ]; then
++  CONFIG_SUB_SRC="$(ls -d /opt/homebrew/share/automake-*/config.sub /usr/local/share/automake-*/config.sub 2>/dev/null | sort -V | tail -1 || true)"
++  CONFIG_GUESS_SRC="${CONFIG_SUB_SRC%config.sub}config.guess"
++fi
++
++if [ -z "$CONFIG_SUB_SRC" ] || [ ! -f "$CONFIG_SUB_SRC" ] || [ ! -f "$CONFIG_GUESS_SRC" ]; then
+   echo "ERROR: failed to find modern config.sub/config.guess from automake"
+   exit 1
+ fi
