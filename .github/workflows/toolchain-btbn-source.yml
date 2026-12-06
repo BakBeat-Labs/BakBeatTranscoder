@@ -1,6 +1,8 @@
 name: BtbN Corresponding Source
 on:
   workflow_dispatch:
+  push:
+    branches: [remediation/btbn-source-run]
 jobs:
   source:
     runs-on: ubuntu-latest
