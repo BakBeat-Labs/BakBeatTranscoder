@@ -63,7 +63,7 @@ jobs:
           $prefix = Join-Path $env:GITHUB_WORKSPACE "libsndfile-install"
           cmake -S libsndfile-src -B libsndfile-build `
             -DCMAKE_BUILD_TYPE=Release `
-            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 `
+            "-DCMAKE_POLICY_VERSION_MINIMUM=3.5" `
             -DBUILD_SHARED_LIBS=OFF `
             -DENABLE_EXTERNAL_LIBS=OFF `
             -DCMAKE_INSTALL_PREFIX="$prefix"
@@ -83,7 +83,7 @@ jobs:
           }
           cmake -S atracdenc-src -B atracdenc-build `
             -DCMAKE_BUILD_TYPE=Release `
-            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 `
+            "-DCMAKE_POLICY_VERSION_MINIMUM=3.5" `
             -DCMAKE_PREFIX_PATH="$env:GITHUB_WORKSPACE\libsndfile-install"
           cmake --build atracdenc-build --config Release
           $bin = Get-ChildItem atracdenc-build -Recurse -Filter atracdenc.exe |
