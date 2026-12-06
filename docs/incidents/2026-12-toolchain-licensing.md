@@ -76,3 +76,7 @@ Exact historical dependency commits for old prebuilt binaries and atracdenc/libs
 
 - Final BakBeatMac DMG, BakBeatSyncMac app bundle, and BakBeatSyncWin MSIX/publish artifact were not built in this environment. Their packaging/signing paths now call the verification gate, but final artifact inspection still needs to run in the respective macOS/Windows build environments.
 - Store-channel approval remains an owner decision; the full-GPL profile is implemented for direct distributions.
+
+## Explicit capability limitation
+
+- `libaom-av1` is optional in the lock manifest. The current macOS fork does not build libaom, so runtime capability reporting now truthfully reports AV1 as unavailable on macOS; Windows and Linux GPL builds include AV1. The code mapping and platform support were not removed. Adding libaom to the macOS source build or accepting the platform difference requires an owner decision and a new verified build.
