@@ -174,12 +174,6 @@ jobs:
             -WorkDirectory "$env:GITHUB_WORKSPACE\build-netmd-libwdi" `
             -WdkDirectory "$env:RUNNER_TEMP\wdf-redist\Windows Kits\8.0"
 
-      - name: Package unsigned archive
-        shell: pwsh
-        run: |
-          Get-ChildItem dist | Format-Table Name, Length
-          Compress-Archive -Path dist\* -DestinationPath bbt-windows-x86_64-unsigned.zip -Force
-
       - name: Generate corresponding source
         shell: pwsh
         run: |
@@ -187,6 +181,14 @@ jobs:
             --manifest toolchain/toolchain.lock.json `
             --platform windows-x86_64 `
             --output source-dist
+          New-Item -ItemType Directory -Force dist\SOURCE | Out-Null
+          Copy-Item source-dist\*.tar.gz dist\SOURCE\
+
+      - name: Package unsigned archive
+        shell: pwsh
+        run: |
+          Get-ChildItem dist | Format-Table Name, Length
+          Compress-Archive -Path dist\* -DestinationPath bbt-windows-x86_64-unsigned.zip -Force
 
       - name: Upload unsigned Windows artifact
         uses: actions/upload-artifact@v4
