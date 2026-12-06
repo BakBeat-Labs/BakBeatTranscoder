@@ -112,35 +112,39 @@ atracdenc source and a separately built libsndfile.
   source-availability path for the BBT code itself. Third-party components have
   their own obligations.
 
-## 4. Application stores, signing, DRM, and EULAs
+## 4. Distribution channels, signing, and store terms
+
+### Established distribution decisions
+
+- BakBeatMac and BakBeatSyncMac are distributed directly, Developer ID-signed
+  and notarized. They are not distributed through the Mac App Store.
+- BakBeatSyncWin retains direct distribution and Microsoft Store support.
+- BBT and all applications retain the full GPL standalone executable toolchain.
+  No separate LGPL/native-framework macOS toolchain is planned.
 
 ### Explicit requirements
 
-- Apple App Review Guideline 2.4.5 requires Mac App Store apps to be sandboxed,
-  self-contained, and not install or execute code that changes the app's
-  features or functionality outside the app. The guideline also restricts
-  downloading code and requires compliance with the app review guidelines.
+- Developer ID signing and notarization must not add restrictions to the GPL
+  executable beyond those permitted by GPL-3.0 section 10. The corresponding
+  source and notices must accompany each direct distribution.
 - Microsoft Store policies impose certification, packaging, and content
   requirements, including requirements about code that is downloaded or
   executed.
-- App store DRM, signing, and EULA terms can impose restrictions that interact
-  with GPL-3.0 section 6 and section 10 and LGPL relinking requirements.
+- Store DRM, signing, and EULA terms can impose restrictions that interact with
+  GPL-3.0 section 6 and section 10 and LGPL relinking requirements.
 
 ### Engineering interpretation
 
-- Store distribution is not resolved by a successful package build. The full
-  GPL profile must be evaluated against the actual store terms for each channel.
-- The direct Developer ID channel and the store channels can use different
-  profiles, but the profile must be explicit, built from the same lock system,
-  and must not silently drop functionality.
+- Microsoft Store distribution is not resolved by a successful package build.
+  The full GPL profile must be evaluated against the actual Store terms and
+  packaged with notices and source offer.
+- No Mac App Store profile or reduced macOS toolchain is required.
 
-### Owner decision
+### Decision remaining
 
-- Approve or reject the full GPL profile for each store channel.
-- If rejected, decide which store-safe profile is acceptable and which codec or
-  device features it may omit.
-- Approve the EULA and any store-specific additional terms after checking that
-  they do not restrict recipients' rights in covered components.
+- Approve publication of the prepared Microsoft Store package after its
+  validation run completes, and approve the EULA terms if any restriction on the
+  GPL executable would otherwise be introduced.
 
 ## 5. Codec patents are separate from copyright licenses
 
