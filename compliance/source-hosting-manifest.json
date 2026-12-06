@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "toolchain_profile": "full-gpl",
+  "validated_commit": "5c6972b2bed50d4fe688dbdc853776eefc6b6581",
+  "matrix_runs": {
+    "macos_linux": "47700648563",
+    "windows": "47700650910"
+  },
+  "source_archives": {
+    "macos-arm64": {
+      "name": "bbt-toolchain-full-gpl-macos-arm64-SOURCE.tar.gz",
+      "sha256": "995ee5f77a832d315e34a67c1a2f43824d9ee4b45de8a3e88e512e34a6d39b6f"
+    },
+    "linux-x86_64": {
+      "name": "bbt-toolchain-full-gpl-linux-x86_64-SOURCE.tar.gz",
+      "sha256": "6e2c54d64982e932be5daebb13e024e0f8473ddd426de5eca78717e8ec2038ba"
+    },
+    "windows-x86_64": {
+      "name": "bbt-toolchain-full-gpl-windows-x86_64-SOURCE.tar.gz",
+      "sha256": "c213d65a4666d25edbefc9856e0ce8abb54c2ba051911a14ccc56346fa5e7f2e"
+    }
+  },
+  "btbn_corresponding_source": {
+    "workflow_run": "47704391808",
+    "artifact_name": "btbn-corresponding-source",
+    "artifact_id": "16011420839",
+    "size_in_bytes": 4478425451,
+    "build_repository": "https://github.com/FFmpeg-Builds/FFmpeg-Builds.git",
+    "build_revision": "451e14d68f79cb7aa7916ff7f50961fc306ffb1f",
+    "ffmpeg_revision": "49be4137df347c3f97f335e0eb09473d187201bd"
+  },
+  "historical_prepared": {
+    "v1.2.5": "8605467e8cefeb0f5d82b64a60a97b751fbff60e13566d589c724ec0b810f3a5",
+    "v1.3.1": "8605467e8cefeb0f5d82b64a60a97b751fbff60e13566d589c724ec0b810f3a5",
+    "v1.1.0": "not recoverable exactly; notice prepared"
+  },
+  "publication_status": "prepared-not-published",
+  "approval_required_for": ["public release publication", "historical release withdrawal or replacement"]
+}
