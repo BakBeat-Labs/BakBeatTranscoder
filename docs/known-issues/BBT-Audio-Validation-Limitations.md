@@ -67,14 +67,20 @@ weaker verification contract. Newly generated/resumed manifests use
 Legacy verification does not newly enforce codec, sample rate, channels,
 detected container, or bit depth.
 
-## Video audio verification
+## Video verification
+
+Measured video properties and their verification semantics are documented in
+[BBT-Video-Inspection-and-Verification](../contracts/BBT-Video-Inspection-and-Verification.md).
 
 Video audio properties are verified when an audio stream is present. Existing
 video mappings use optional audio (`0:a:0?`), so a video with no audio stream is
 not required to have one.
 
 Video dimensions are checked when no video filter defines the output size.
-Frame rate is not newly enforced.
+When a frame rate is resolved, it is checked with a small tolerance. Pixel
+format, video profile, and video level are verified when requested; level is a
+maximum constraint within the same codec's level representation. Video bitrate
+is measured but remains informational.
 
 ## bbt-only releases
 

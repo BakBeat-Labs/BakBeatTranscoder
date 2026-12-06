@@ -210,8 +210,8 @@ fn resolve_params(source: &MediaInfo, spec: &TranscodeSpec) -> Result<EncodePara
         MediaInfo::Video(v) => {
             let vs = v.video_streams.first();
             (
-                vs.map(|s| s.width),
-                vs.map(|s| s.height),
+                vs.and_then(|s| s.width),
+                vs.and_then(|s| s.height),
                 vs.and_then(|s| s.frame_rate),
             )
         }
@@ -234,6 +234,7 @@ fn resolve_params(source: &MediaInfo, spec: &TranscodeSpec) -> Result<EncodePara
         cbr: spec.cbr,
         audio_codec: spec.audio_codec.clone(),
         audio_bitrate_kbps: spec.audio_bitrate_kbps,
+        audio_profile: spec.audio_profile.clone(),
         sample_rate_hz,
         channels: spec.channels.or(src_channels).unwrap_or(2),
         audio_bit_depth: spec.audio_bit_depth,

@@ -100,6 +100,10 @@ pub struct TranscodeArgs {
     #[arg(long)]
     pub bitrate: Option<u32>,
 
+    /// Explicitly requested audio codec profile (e.g. `aac_low` / `LC`).
+    #[arg(long)]
+    pub audio_profile: Option<String>,
+
     /// Output sample rate in Hz (default: preserve source; MP3 requires a supported rate)
     #[arg(long)]
     pub sample_rate: Option<u32>,
@@ -228,6 +232,10 @@ pub struct PlanArgs {
 
     #[arg(long)]
     pub bitrate: Option<u32>,
+
+    /// Explicitly requested audio codec profile (e.g. `aac_low` / `LC`).
+    #[arg(long)]
+    pub audio_profile: Option<String>,
 
     #[arg(long)]
     pub sample_rate: Option<u32>,

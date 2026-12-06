@@ -6,6 +6,7 @@ mod adapters;
 mod audiobook_merge;
 mod binaries;
 mod cli;
+mod codec_profile;
 mod error;
 mod executor;
 mod gapless;
@@ -79,6 +80,7 @@ fn cmd_transcode(args: cli::TranscodeArgs, json: bool) -> Result<()> {
         &args.container,
         &args.extension,
         args.bitrate,
+        &args.audio_profile,
         args.sample_rate,
         args.channels,
         args.bit_depth,
@@ -264,6 +266,7 @@ fn cmd_plan(args: cli::PlanArgs, json: bool) -> Result<()> {
         &args.container,
         &args.extension,
         args.bitrate,
+        &args.audio_profile,
         args.sample_rate,
         args.channels,
         args.bit_depth,
@@ -617,7 +620,18 @@ fn cmd_probe(args: cli::ProbeArgs, json: bool) -> Result<()> {
                 );
             }
             for (i, vs) in v.video_streams.iter().enumerate() {
-                println!("video[{i}]:    {} {}x{}", vs.codec, vs.width, vs.height);
+                let dimensions = vs
+                    .width
+                    .zip(vs.height)
+                    .map(|(width, height)| format!("{width}x{height}"))
+                    .unwrap_or_else(|| "unknown dimensions".to_string());
+                println!("video[{i}]:    {} {dimensions}", vs.codec);
+                if let Some(profile) = &vs.profile {
+                    println!("  profile:   {profile}");
+                }
+                if let Some(level) = &vs.level {
+                    println!("  level:     {level}");
+                }
                 if let Some(fps) = vs.frame_rate {
                     println!("  fps:       {fps:.3}");
                 }
@@ -627,9 +641,21 @@ fn cmd_probe(args: cli::ProbeArgs, json: bool) -> Result<()> {
                 if let Some(pf) = &vs.pixel_format {
                     println!("  pixel fmt: {pf}");
                 }
+                if let Some(depth) = vs.bit_depth {
+                    println!("  bit depth: {depth}");
+                }
+                if let Some(sar) = &vs.sample_aspect_ratio {
+                    println!("  SAR:       {sar}");
+                }
+                if let Some(dar) = &vs.display_aspect_ratio {
+                    println!("  DAR:       {dar}");
+                }
             }
             for (i, aus) in v.audio_streams.iter().enumerate() {
                 println!("audio[{i}]:    {}", aus.codec);
+                if let Some(profile) = &aus.profile {
+                    println!("  profile:     {profile}");
+                }
                 if let Some(sr) = aus.sample_rate_hz {
                     println!("  sample rate: {sr} Hz");
                 }
@@ -760,6 +786,7 @@ fn resolve_transcode_spec(
     container: &Option<String>,
     extension: &Option<String>,
     bitrate: Option<u32>,
+    audio_profile: &Option<String>,
     sample_rate: Option<u32>,
     channels: Option<u8>,
     bit_depth: Option<u32>,
@@ -806,6 +833,7 @@ fn resolve_transcode_spec(
         container: container.to_string(),
         audio_codec: codec.to_string(),
         audio_bitrate_kbps: bitrate,
+        audio_profile: audio_profile.clone(),
         sample_rate_hz: sample_rate,
         channels,
         audio_bit_depth: bit_depth,

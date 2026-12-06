@@ -170,6 +170,7 @@ mod tests {
                 cbr: true,
                 audio_codec: "mp3".to_string(),
                 audio_bitrate_kbps: Some(64),
+                audio_profile: None,
                 sample_rate_hz: 44100,
                 channels: 2,
                 audio_bit_depth: None,

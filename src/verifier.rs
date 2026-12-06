@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::adapters::{measure_artifact, unmeasured_artifact, ArtifactInfo};
+use crate::codec_profile;
 use crate::error::BbtError;
 use crate::graph::{ExecutionGraph, ExecutionNode, MediaType};
 use crate::mp4_aac::is_zero_priming_aac_m4b_target;
@@ -95,12 +96,36 @@ pub struct ArtifactRecord {
     pub detected_container: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub video_codec: Option<String>,
+    /// Measured video profile, codec-specific (e.g. `Constrained Baseline`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_profile: Option<String>,
+    /// Measured codec-specific video level. H.264 levels are tenths (`30` =
+    /// 3.0); MPEG-4 Part 2 levels are small integers (`1` = Level 1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_level: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audio_codec: Option<String>,
+    /// Measured audio codec profile (e.g. AAC `LC`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_profile: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub width: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub height: Option<u32>,
+    /// Measured video pixel format (e.g. `yuv420p`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_pixel_format: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_bit_depth: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_frame_rate: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_sample_aspect_ratio: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_display_aspect_ratio: Option<String>,
+    /// Measured video stream bitrate. Informational; never an exact target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_bitrate_kbps: Option<u32>,
     /// Measured audio properties from the artifact itself. Optional for
     /// compatibility with manifests produced before these fields existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -149,9 +174,18 @@ impl ArtifactRecord {
         self.container = info.container.clone();
         self.detected_container = info.detected_container.clone();
         self.video_codec = info.video_codec.clone();
+        self.video_profile = info.video_profile.clone();
+        self.video_level = info.video_level.clone();
         self.audio_codec = info.audio_codec.clone();
+        self.audio_profile = info.audio_profile.clone();
         self.width = info.width;
         self.height = info.height;
+        self.video_pixel_format = info.video_pixel_format.clone();
+        self.video_bit_depth = info.video_bit_depth;
+        self.video_frame_rate = info.video_frame_rate;
+        self.video_sample_aspect_ratio = info.video_sample_aspect_ratio.clone();
+        self.video_display_aspect_ratio = info.video_display_aspect_ratio.clone();
+        self.video_bitrate_kbps = info.video_bitrate_kbps;
         self.sample_rate_hz = info.sample_rate_hz;
         self.channels = info.channels;
         self.bits_per_sample = info.bits_per_sample;
@@ -448,6 +482,88 @@ fn compare_measured_artifact(
         }
     }
 
+    if let Some(expected_profile) = &params.video_profile {
+        let Some(actual_codec) = artifact.video_codec.as_deref() else {
+            return VerificationStatus::ShapeMismatch {
+                detail: "video profile: required video codec measurement unavailable".to_string(),
+            };
+        };
+        let Some(actual_profile) = artifact.video_profile.as_deref() else {
+            return VerificationStatus::ShapeMismatch {
+                detail: "video profile: required measurement unavailable".to_string(),
+            };
+        };
+        if !codec_profile::video_profile_matches(expected_profile, actual_codec, actual_profile) {
+            return VerificationStatus::ShapeMismatch {
+                detail: format!(
+                    "video profile: expected {expected_profile} for {actual_codec}, found {actual_profile}"
+                ),
+            };
+        }
+    }
+
+    if let Some(expected_level) = &params.video_level {
+        let Some(actual_codec) = artifact.video_codec.as_deref() else {
+            return VerificationStatus::ShapeMismatch {
+                detail: "video level: required video codec measurement unavailable".to_string(),
+            };
+        };
+        let Some(actual_level) = artifact.video_level.as_deref() else {
+            return VerificationStatus::ShapeMismatch {
+                detail: "video level: required measurement unavailable".to_string(),
+            };
+        };
+        match codec_profile::video_level_within_request(
+            expected_level,
+            actual_codec,
+            actual_level,
+        ) {
+            Ok(true) => {}
+            Ok(false) => {
+                return VerificationStatus::ShapeMismatch {
+                    detail: format!(
+                        "video level: requested maximum {expected_level} for {actual_codec}, found {actual_level}"
+                    ),
+                }
+            }
+            Err(detail) => return VerificationStatus::ShapeMismatch { detail },
+        }
+    }
+
+    if let Some(expected_pixel_format) = &params.pixel_format {
+        match artifact.video_pixel_format.as_deref() {
+            Some(actual) if actual.eq_ignore_ascii_case(expected_pixel_format) => {}
+            Some(actual) => {
+                return VerificationStatus::ShapeMismatch {
+                    detail: format!(
+                        "pixel format: expected {expected_pixel_format}, found {actual}"
+                    ),
+                }
+            }
+            None => {
+                return VerificationStatus::ShapeMismatch {
+                    detail: "pixel format: required measurement unavailable".to_string(),
+                }
+            }
+        }
+    }
+
+    if let Some(expected_frame_rate) = params.frame_rate {
+        match artifact.video_frame_rate {
+            Some(actual) if frame_rate_matches(expected_frame_rate, actual) => {}
+            Some(actual) => {
+                return VerificationStatus::ShapeMismatch {
+                    detail: format!("frame rate: expected {expected_frame_rate}, found {actual}"),
+                }
+            }
+            None => {
+                return VerificationStatus::ShapeMismatch {
+                    detail: "frame rate: required measurement unavailable".to_string(),
+                }
+            }
+        }
+    }
+
     // Audio is mandatory for audio-only outputs. Video mappings use an
     // optional audio stream (`0:a:0?`), so only verify audio when present.
     let audio_expected = params.media_type == MediaType::Audio || artifact.audio_codec.is_some();
@@ -464,6 +580,26 @@ fn compare_measured_artifact(
                     params.audio_codec
                 ),
             };
+        }
+
+        if let Some(expected_profile) = &params.audio_profile {
+            let Some(actual_profile) = artifact.audio_profile.as_deref() else {
+                return VerificationStatus::ShapeMismatch {
+                    detail: "audio profile: required measurement unavailable".to_string(),
+                };
+            };
+            if !codec_profile::audio_profile_matches(
+                &params.audio_codec,
+                expected_profile,
+                actual_profile,
+            ) {
+                return VerificationStatus::ShapeMismatch {
+                    detail: format!(
+                        "audio profile: expected {expected_profile} for {}, found {actual_profile}",
+                        params.audio_codec
+                    ),
+                };
+            }
         }
 
         match artifact.sample_rate_hz {
@@ -676,6 +812,14 @@ fn audio_codec_matches(expected: &str, actual: &str) -> bool {
     }
 }
 
+fn frame_rate_matches(expected: f32, actual: f32) -> bool {
+    if !expected.is_finite() || !actual.is_finite() || expected <= 0.0 || actual <= 0.0 {
+        return false;
+    }
+    let tolerance = (expected * 0.001).max(0.01);
+    (expected - actual).abs() <= tolerance
+}
+
 fn video_codec_matches(expected: &str, actual: &str) -> bool {
     let expected = expected.to_ascii_lowercase();
     let actual = actual.to_ascii_lowercase();
@@ -789,6 +933,7 @@ mod tests {
                 cbr: true,
                 audio_codec: codec.to_string(),
                 audio_bitrate_kbps: None,
+                audio_profile: None,
                 sample_rate_hz: 44100,
                 channels: 2,
                 audio_bit_depth: None,
@@ -825,9 +970,18 @@ mod tests {
             container: "test".to_string(),
             detected_container: Some(detected_container.to_string()),
             video_codec: None,
+            video_profile: None,
+            video_level: None,
             audio_codec: Some(audio_codec.to_string()),
+            audio_profile: None,
             width: None,
             height: None,
+            video_pixel_format: None,
+            video_bit_depth: None,
+            video_frame_rate: None,
+            video_sample_aspect_ratio: None,
+            video_display_aspect_ratio: None,
+            video_bitrate_kbps: None,
             sample_rate_hz: Some(44100),
             channels: Some(2),
             bits_per_sample,
@@ -869,6 +1023,123 @@ mod tests {
         assert!(matches!(
             validate_artifact_info(&mp3, &lossy, VerificationScope::Full, None),
             VerificationStatus::Ok
+        ));
+    }
+
+    fn video_node(codec: &str, profile: Option<&str>, level: Option<&str>) -> ExecutionNode {
+        let mut node = node("aac", "mp4", "mp4");
+        node.params.media_type = MediaType::Video;
+        node.params.video_codec = Some(codec.to_string());
+        node.params.video_profile = profile.map(str::to_string);
+        node.params.video_level = level.map(str::to_string);
+        node.params.width = Some(320);
+        node.params.height = Some(240);
+        node.params.pixel_format = Some("yuv420p".to_string());
+        node.params.frame_rate = Some(25.0);
+        node
+    }
+
+    fn video_artifact(codec: &str, profile: &str, level: &str) -> ArtifactInfo {
+        let mut artifact = artifact("aac", "mp4", None);
+        artifact.video_codec = Some(codec.to_string());
+        artifact.video_profile = Some(profile.to_string());
+        artifact.video_level = Some(level.to_string());
+        artifact.width = Some(320);
+        artifact.height = Some(240);
+        artifact.video_pixel_format = Some("yuv420p".to_string());
+        artifact.video_frame_rate = Some(25.0);
+        artifact
+    }
+
+    #[test]
+    fn video_profile_aliases_are_codec_specific() {
+        let baseline = video_node("h264", Some("baseline"), None);
+        let constrained = video_artifact("h264", "Constrained Baseline", "30");
+        assert!(matches!(
+            validate_artifact_info(&baseline, &constrained, VerificationScope::Full, None),
+            VerificationStatus::Ok
+        ));
+
+        let mpeg4 = video_node("mpeg4", Some("simple"), None);
+        let simple = video_artifact("mpeg4", "Simple Profile", "1");
+        assert!(matches!(
+            validate_artifact_info(&mpeg4, &simple, VerificationScope::Full, None),
+            VerificationStatus::Ok
+        ));
+
+        let high = video_node("h264", Some("high"), None);
+        let main = video_artifact("h264", "Main", "30");
+        assert!(matches!(
+            validate_artifact_info(&high, &main, VerificationScope::Full, None),
+            VerificationStatus::ShapeMismatch { detail } if detail.contains("video profile")
+        ));
+    }
+
+    #[test]
+    fn video_level_is_a_codec_specific_maximum_constraint() {
+        let high = video_node("h264", Some("high"), Some("3.0"));
+        let at = video_artifact("h264", "High", "30");
+        let below = video_artifact("h264", "High", "21");
+        let above = video_artifact("h264", "High", "40");
+        assert!(matches!(
+            validate_artifact_info(&high, &at, VerificationScope::Full, None),
+            VerificationStatus::Ok
+        ));
+        assert!(matches!(
+            validate_artifact_info(&high, &below, VerificationScope::Full, None),
+            VerificationStatus::Ok
+        ));
+        assert!(matches!(
+            validate_artifact_info(&high, &above, VerificationScope::Full, None),
+            VerificationStatus::ShapeMismatch { detail } if detail.contains("video level")
+        ));
+
+        // MPEG-4 level 1 must not be compared as H.264 level 1.
+        let mpeg4 = video_node("mpeg4", Some("simple"), Some("1"));
+        let simple = video_artifact("mpeg4", "Simple Profile", "1");
+        assert!(matches!(
+            validate_artifact_info(&mpeg4, &simple, VerificationScope::Full, None),
+            VerificationStatus::Ok
+        ));
+    }
+
+    #[test]
+    fn video_pixel_format_frame_rate_and_audio_profile_are_required_measurements() {
+        let mut video = video_node("h264", Some("high"), Some("3.0"));
+        video.params.audio_profile = Some("aac_low".to_string());
+        let mut actual = video_artifact("h264", "High", "30");
+        actual.audio_profile = Some("LC".to_string());
+        assert!(matches!(
+            validate_artifact_info(&video, &actual, VerificationScope::Full, None),
+            VerificationStatus::Ok
+        ));
+
+        let mut wrong_pixel = actual.clone();
+        wrong_pixel.video_pixel_format = Some("yuv444p".to_string());
+        assert!(matches!(
+            validate_artifact_info(&video, &wrong_pixel, VerificationScope::Full, None),
+            VerificationStatus::ShapeMismatch { detail } if detail.contains("pixel format")
+        ));
+
+        let mut wrong_rate = actual.clone();
+        wrong_rate.video_frame_rate = Some(30.0);
+        assert!(matches!(
+            validate_artifact_info(&video, &wrong_rate, VerificationScope::Full, None),
+            VerificationStatus::ShapeMismatch { detail } if detail.contains("frame rate")
+        ));
+
+        let mut wrong_audio_profile = actual.clone();
+        wrong_audio_profile.audio_profile = Some("HE-AAC".to_string());
+        assert!(matches!(
+            validate_artifact_info(&video, &wrong_audio_profile, VerificationScope::Full, None),
+            VerificationStatus::ShapeMismatch { detail } if detail.contains("audio profile")
+        ));
+
+        let mut missing_profile = actual.clone();
+        missing_profile.video_profile = None;
+        assert!(matches!(
+            validate_artifact_info(&video, &missing_profile, VerificationScope::Full, None),
+            VerificationStatus::ShapeMismatch { detail } if detail.contains("video profile")
         ));
     }
 
@@ -954,9 +1225,18 @@ mod tests {
             container: "oma".to_string(),
             detected_container: None,
             video_codec: None,
+            video_profile: None,
+            video_level: None,
             audio_codec: None,
+            audio_profile: None,
             width: None,
             height: None,
+            video_pixel_format: None,
+            video_bit_depth: None,
+            video_frame_rate: None,
+            video_sample_aspect_ratio: None,
+            video_display_aspect_ratio: None,
+            video_bitrate_kbps: None,
             sample_rate_hz: None,
             channels: None,
             bits_per_sample: None,
@@ -984,9 +1264,18 @@ mod tests {
             container: "flac".to_string(),
             detected_container: None,
             video_codec: None,
+            video_profile: None,
+            video_level: None,
             audio_codec: None,
+            audio_profile: None,
             width: None,
             height: None,
+            video_pixel_format: None,
+            video_bit_depth: None,
+            video_frame_rate: None,
+            video_sample_aspect_ratio: None,
+            video_display_aspect_ratio: None,
+            video_bitrate_kbps: None,
             sample_rate_hz: None,
             channels: None,
             bits_per_sample: None,

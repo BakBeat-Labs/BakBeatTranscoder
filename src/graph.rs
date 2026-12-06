@@ -123,6 +123,10 @@ pub struct EncodeParams {
     // For video: the codec used for the embedded audio track.
     pub audio_codec: String,
     pub audio_bitrate_kbps: Option<u32>,
+    /// Explicitly requested audio codec profile. Omitted from serialized
+    /// graphs when absent so existing graph shapes and hashes are preserved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_profile: Option<String>,
     pub sample_rate_hz: u32,
     pub channels: u8,
 
@@ -342,6 +346,7 @@ mod tests {
             cbr: true,
             audio_codec: "flac".to_string(),
             audio_bitrate_kbps: None,
+            audio_profile: None,
             sample_rate_hz: 44100,
             channels: 2,
             audio_bit_depth: None,
@@ -379,6 +384,22 @@ mod tests {
         params.audio_bit_depth = Some(16);
         let json = serde_json::to_value(&params).unwrap();
         assert_eq!(json["audio_bit_depth"], 16);
+    }
+
+    #[test]
+    fn absent_audio_profile_does_not_change_serialized_graph_shape() {
+        let mut params = params();
+        let json = serde_json::to_value(&params).unwrap();
+        assert!(
+            json.get("audio_profile").is_none(),
+            "absent audio profile must not serialize a graph field"
+        );
+        let loaded: EncodeParams = serde_json::from_value(json).unwrap();
+        assert_eq!(loaded.audio_profile, None);
+
+        params.audio_profile = Some("aac_low".to_string());
+        let json = serde_json::to_value(&params).unwrap();
+        assert_eq!(json["audio_profile"], "aac_low");
     }
 
     #[test]

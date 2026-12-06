@@ -20,6 +20,7 @@ use tracing::{debug, trace};
 
 use crate::adapters::{ensure_parent, probe_output, ArtifactInfo, EncoderAdapter};
 use crate::binaries;
+use crate::codec_profile;
 use crate::error::AdapterError;
 use crate::graph::{ExecutionNode, MediaType};
 use crate::progress::EncodeProgressSample;
@@ -175,16 +176,27 @@ impl FfmpegAdapter {
                 }
             }
             if let Some(profile) = &p.video_profile {
-                args.extend(["-profile:v:0".into(), profile.clone()]);
+                let profile =
+                    codec_profile::video_profile_argument(p.video_codec.as_deref(), profile)
+                        .map_err(AdapterError::UnsupportedCodec)?;
+                args.extend(["-profile:v:0".into(), profile]);
             }
             if let Some(level) = &p.video_level {
-                args.extend(["-level:v:0".into(), level.clone()]);
+                let level = codec_profile::video_level_argument(p.video_codec.as_deref(), level)
+                    .map_err(AdapterError::UnsupportedCodec)?;
+                args.extend(["-level:v:0".into(), level]);
             }
         }
 
         // ── Audio track args ──────────────────────────────────────────────────
         let ffmpeg_acodec = codec_to_ffmpeg(&p.audio_codec)?;
         args.extend(["-codec:a".into(), ffmpeg_acodec.into()]);
+
+        if let Some(profile) = &p.audio_profile {
+            let profile = codec_profile::audio_profile_argument(&p.audio_codec, profile)
+                .map_err(AdapterError::UnsupportedCodec)?;
+            args.extend(["-profile:a".into(), profile]);
+        }
 
         if let Some(kbps) = p.audio_bitrate_kbps {
             args.extend(["-b:a".into(), format!("{kbps}k")]);
@@ -720,6 +732,11 @@ fn ipod_mux_name(_p: &crate::graph::EncodeParams) -> &'static str {
 
 fn build_zero_priming_adts_args(node: &ExecutionNode, adts_path: &Path) -> Vec<String> {
     let p = &node.params;
+    let audio_profile = match &p.audio_profile {
+        Some(profile) => codec_profile::audio_profile_argument(&p.audio_codec, profile)
+            .unwrap_or_else(|_| "aac_low".to_string()),
+        None => "aac_low".to_string(),
+    };
     let mut args = vec![
         "-y".to_string(),
         "-i".to_string(),
@@ -736,7 +753,7 @@ fn build_zero_priming_adts_args(node: &ExecutionNode, adts_path: &Path) -> Vec<S
         "-c:a".to_string(),
         "aac".to_string(),
         "-profile:a".to_string(),
-        "aac_low".to_string(),
+        audio_profile,
     ];
     if let Some(kbps) = p.audio_bitrate_kbps {
         args.extend(["-b:a".to_string(), format!("{kbps}k")]);
@@ -826,6 +843,12 @@ fn build_rebuild_aac_audio_args(
         "-c:a".to_string(),
         "aac".to_string(),
     ];
+
+    if let Some(profile) = &p.audio_profile {
+        if let Ok(profile) = codec_profile::audio_profile_argument(&p.audio_codec, profile) {
+            args.extend(["-profile:a".to_string(), profile]);
+        }
+    }
 
     if let Some(kbps) = p.audio_bitrate_kbps {
         args.extend(["-b:a".to_string(), format!("{kbps}k")]);
@@ -929,6 +952,7 @@ mod tests {
                 cbr: true,
                 audio_codec: audio_codec.to_string(),
                 audio_bitrate_kbps: Some(128),
+                audio_profile: None,
                 sample_rate_hz: 44100,
                 channels: 2,
                 audio_bit_depth: None,
@@ -973,6 +997,7 @@ mod tests {
                 cbr: true,
                 audio_codec: "mp3".to_string(),
                 audio_bitrate_kbps: Some(64),
+                audio_profile: None,
                 sample_rate_hz: 44100,
                 channels: 2,
                 audio_bit_depth: None,

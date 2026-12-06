@@ -24,6 +24,10 @@ pub struct TranscodeSpec {
 
     pub audio_codec: String,
     pub audio_bitrate_kbps: Option<u32>,
+    /// Explicitly requested audio codec profile. `None` preserves the existing
+    /// encoder-default behavior.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_profile: Option<String>,
     pub sample_rate_hz: Option<u32>,
     pub channels: Option<u8>,
 

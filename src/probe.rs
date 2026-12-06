@@ -99,20 +99,51 @@ pub struct VideoInfo {
 }
 
 /// A single video stream within a container.
+///
+/// These are measured facts from ffprobe, not requested encoder settings.
+/// Unknown values stay `None`; no defaults are invented.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VideoStream {
     pub codec: String,
-    pub width: u32,
-    pub height: u32,
+    /// Codec profile as reported by ffprobe (for example `High`,
+    /// `Constrained Baseline`, or `Simple Profile`). Representation is
+    /// codec-specific; see `docs/contracts/BBT-Video-Inspection-and-Verification.md`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// Codec-specific level as reported by ffprobe, kept as a string so the
+    /// original representation is preserved. H.264 levels are tenths
+    /// (`30` means 3.0); MPEG-4 Part 2 levels are small integers (`1` means
+    /// Level 1). They are not interchangeable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame_rate: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bitrate_kbps: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pixel_format: Option<String>,
+    /// Encoded bit depth where reliably observable from stream metadata.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bit_depth: Option<u32>,
+    /// Sample (pixel) aspect ratio as reported by ffprobe, e.g. `1:1`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample_aspect_ratio: Option<String>,
+    /// Display aspect ratio as reported by ffprobe, e.g. `4:3`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_aspect_ratio: Option<String>,
 }
 
 /// A single audio stream within a container.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AudioStream {
     pub codec: String,
+    /// Audio codec profile as reported by ffprobe (for example AAC `LC`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
     pub sample_rate_hz: Option<u32>,
     pub channels: Option<u8>,
     pub bitrate_kbps: Option<u32>,
@@ -143,6 +174,7 @@ impl MediaInfo {
                         .is_some_and(|rate| a.bitrate_kbps != Some(rate))
                     || (spec.audio_bitrate_kbps.is_some() && requires_unverified_cbr(spec))
                     || spec.audio_block_size.is_some()
+                    || spec.audio_profile.is_some()
                     || spec.movflags.is_some()
                     || (a.has_artwork && !spec.preserve_artwork)
                 {
@@ -205,8 +237,10 @@ impl MediaInfo {
                     && spec
                         .video_bitrate_kbps
                         .map_or(true, |rate| video.bitrate_kbps == Some(rate))
-                    && spec.width.map_or(true, |width| video.width == width)
-                    && spec.height.map_or(true, |height| video.height == height)
+                    && spec.width.map_or(true, |width| video.width == Some(width))
+                    && spec
+                        .height
+                        .map_or(true, |height| video.height == Some(height))
                     && spec
                         .frame_rate
                         .map_or(true, |rate| video.frame_rate == Some(rate))
@@ -217,6 +251,7 @@ impl MediaInfo {
                     && spec.video_filter.is_none()
                     && spec.video_profile.is_none()
                     && spec.video_level.is_none()
+                    && spec.audio_profile.is_none()
                     && spec.poster_artwork_path.is_none()
                     && spec.movflags.is_none()
                     && spec.audio_block_size.is_none()
@@ -246,7 +281,7 @@ impl MediaInfo {
     pub fn dimensions(&self) -> Option<(u32, u32)> {
         match self {
             MediaInfo::Audio(_) => None,
-            MediaInfo::Video(v) => v.video_streams.first().map(|s| (s.width, s.height)),
+            MediaInfo::Video(v) => v.video_streams.first().and_then(|s| s.width.zip(s.height)),
         }
     }
 
@@ -717,11 +752,16 @@ fn parse_ffprobe_video(path: &Path, json: &serde_json::Value) -> Result<VideoInf
                         .as_str()
                         .unwrap_or("unknown")
                         .to_string(),
-                    width: stream["width"].as_u64().unwrap_or(0) as u32,
-                    height: stream["height"].as_u64().unwrap_or(0) as u32,
+                    profile: ffprobe_optional_string(stream, "profile"),
+                    level: ffprobe_level(stream),
+                    width: stream["width"].as_u64().map(|value| value as u32),
+                    height: stream["height"].as_u64().map(|value| value as u32),
                     frame_rate: parse_frame_rate(stream["r_frame_rate"].as_str()),
                     bitrate_kbps: stream_bitrate_kbps(stream),
-                    pixel_format: stream["pix_fmt"].as_str().map(str::to_owned),
+                    pixel_format: ffprobe_optional_string(stream, "pix_fmt"),
+                    bit_depth: ffprobe_video_bit_depth(stream),
+                    sample_aspect_ratio: ffprobe_optional_ratio(stream, "sample_aspect_ratio"),
+                    display_aspect_ratio: ffprobe_optional_ratio(stream, "display_aspect_ratio"),
                 });
             }
             Some("audio") => audio_streams.push(parse_audio_stream(stream)),
@@ -774,7 +814,7 @@ fn parse_ffprobe_audio(path: &Path, json: &serde_json::Value) -> Result<AudioInf
         n_frames: None,
         bitrate_kbps,
         has_artwork: has_attached_pic(&streams),
-        profile: None,
+        profile: ffprobe_optional_string(stream, "profile"),
         priming_samples: None,
         has_chapters: false,
         tags: ffprobe_format_tags(fmt),
@@ -836,12 +876,63 @@ fn parse_audio_stream(stream: &serde_json::Value) -> AudioStream {
             .as_str()
             .unwrap_or("unknown")
             .to_string(),
+        profile: ffprobe_optional_string(stream, "profile"),
         sample_rate_hz: stream["sample_rate"]
             .as_str()
             .and_then(|value| value.parse::<u32>().ok()),
         channels: stream["channels"].as_u64().map(|value| value as u8),
         bitrate_kbps: stream_bitrate_kbps(stream),
     }
+}
+
+/// Return a non-empty ffprobe string field, treating `N/A` as unknown.
+fn ffprobe_optional_string(stream: &serde_json::Value, key: &str) -> Option<String> {
+    stream[key]
+        .as_str()
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("N/A"))
+        .map(str::to_owned)
+}
+
+/// ffprobe reports level as a number or a string depending on codec/version.
+/// Level `0` means "not signaled" and remains unknown.
+fn ffprobe_level(stream: &serde_json::Value) -> Option<String> {
+    let value = &stream["level"];
+    let text = if let Some(text) = value.as_str() {
+        text.trim().to_string()
+    } else if let Some(number) = value.as_i64() {
+        number.to_string()
+    } else if let Some(number) = value.as_u64() {
+        number.to_string()
+    } else {
+        return None;
+    };
+
+    if text.is_empty() || text.eq_ignore_ascii_case("N/A") {
+        return None;
+    }
+    // ffprobe uses 0 or -99 when a level is absent/unknown.
+    if text.parse::<i64>().is_ok_and(|level| level <= 0) {
+        return None;
+    }
+    Some(text)
+}
+
+fn ffprobe_video_bit_depth(stream: &serde_json::Value) -> Option<u32> {
+    ["bits_per_raw_sample", "bits_per_sample"]
+        .iter()
+        .find_map(|key| {
+            stream[*key]
+                .as_str()
+                .and_then(|value| value.parse::<u32>().ok())
+                .or_else(|| stream[*key].as_u64().map(|value| value as u32))
+                .filter(|&value| value > 0)
+        })
+}
+
+fn ffprobe_optional_ratio(stream: &serde_json::Value, key: &str) -> Option<String> {
+    ffprobe_optional_string(stream, key)
+        .filter(|value| !matches!(value.as_str(), "0:1" | "0/1" | "0/0" | "1:0" | "0:0"))
 }
 
 fn stream_bitrate_kbps(stream: &serde_json::Value) -> Option<u32> {
@@ -1028,6 +1119,7 @@ mod tests {
             cbr: true,
             audio_codec: "aac".into(),
             audio_bitrate_kbps: Some(128),
+            audio_profile: None,
             sample_rate_hz: Some(44100),
             channels: Some(2),
             audio_bit_depth: None,
@@ -1187,6 +1279,84 @@ mod tests {
         let video = parse_ffprobe_video(Path::new("/tmp/artwork.asf"), &json).unwrap();
         assert!(video.video_streams.is_empty());
         assert_eq!(video.audio_streams.len(), 1);
+    }
+
+    #[test]
+    fn video_measurement_preserves_profile_level_and_unknowns() {
+        let json = serde_json::json!({
+            "streams": [
+                {
+                    "codec_type": "video",
+                    "codec_name": "h264",
+                    "profile": "High",
+                    "level": 40,
+                    "width": 320,
+                    "height": 240,
+                    "pix_fmt": "yuv420p",
+                    "bits_per_raw_sample": "8",
+                    "r_frame_rate": "30000/1001",
+                    "bit_rate": "500000",
+                    "sample_aspect_ratio": "1:1",
+                    "display_aspect_ratio": "4:3",
+                    "disposition": { "attached_pic": 0 }
+                },
+                {
+                    "codec_type": "audio",
+                    "codec_name": "aac",
+                    "profile": "LC",
+                    "sample_rate": "48000",
+                    "channels": 2,
+                    "bit_rate": "128000"
+                }
+            ],
+            "format": {
+                "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
+                "duration": "1.0"
+            }
+        });
+
+        let info = parse_ffprobe_video(Path::new("/tmp/video.mp4"), &json).unwrap();
+        let video = &info.video_streams[0];
+        assert_eq!(video.profile.as_deref(), Some("High"));
+        assert_eq!(video.level.as_deref(), Some("40"));
+        assert_eq!(video.width, Some(320));
+        assert_eq!(video.height, Some(240));
+        assert_eq!(video.pixel_format.as_deref(), Some("yuv420p"));
+        assert_eq!(video.bit_depth, Some(8));
+        assert_eq!(video.sample_aspect_ratio.as_deref(), Some("1:1"));
+        assert_eq!(video.display_aspect_ratio.as_deref(), Some("4:3"));
+        assert!(video.frame_rate.is_some());
+        assert_eq!(info.audio_streams[0].profile.as_deref(), Some("LC"));
+    }
+
+    #[test]
+    fn unknown_video_facts_stay_unknown() {
+        let json = serde_json::json!({
+            "streams": [
+                {
+                    "codec_type": "video",
+                    "codec_name": "mpeg4",
+                    "level": 0,
+                    "pix_fmt": "N/A",
+                    "bits_per_raw_sample": "N/A",
+                    "sample_aspect_ratio": "0:1",
+                    "display_aspect_ratio": "N/A",
+                    "disposition": { "attached_pic": 0 }
+                }
+            ],
+            "format": { "format_name": "avi" }
+        });
+
+        let info = parse_ffprobe_video(Path::new("/tmp/video.avi"), &json).unwrap();
+        let video = &info.video_streams[0];
+        assert_eq!(video.profile, None);
+        assert_eq!(video.level, None);
+        assert_eq!(video.width, None);
+        assert_eq!(video.height, None);
+        assert_eq!(video.pixel_format, None);
+        assert_eq!(video.bit_depth, None);
+        assert_eq!(video.sample_aspect_ratio, None);
+        assert_eq!(video.display_aspect_ratio, None);
     }
 
     #[test]
