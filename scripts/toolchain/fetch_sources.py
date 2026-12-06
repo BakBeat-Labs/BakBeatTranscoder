@@ -35,9 +35,13 @@ def run(command: list[str], cwd: Path | None = None) -> None:
 
 def download(url: str, destination: Path, expected: str) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
-    request = urllib.request.Request(url, headers={"User-Agent": "BakBeat-toolchain-source"})
-    with urllib.request.urlopen(request, timeout=300) as response, destination.open("wb") as handle:
-        shutil.copyfileobj(response, handle)
+    curl = shutil.which("curl")
+    if curl:
+        run([curl, "-fL", "--retry", "3", "--retry-delay", "1", "-o", str(destination), url])
+    else:
+        request = urllib.request.Request(url, headers={"User-Agent": "BakBeat-toolchain-source"})
+        with urllib.request.urlopen(request, timeout=300) as response, destination.open("wb") as handle:
+            shutil.copyfileobj(response, handle)
     actual = sha256(destination)
     if actual != expected:
         raise SystemExit(f"checksum mismatch for {url}: expected {expected}, got {actual}")

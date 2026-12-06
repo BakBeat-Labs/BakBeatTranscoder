@@ -36,7 +36,15 @@ def main() -> int:
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
 
-    for license_file in sorted(Path("licenses").glob("*.txt")):
+    manifest_path = Path(args.manifest)
+    license_candidates = [manifest_path.parent / "licenses", Path("licenses")]
+    license_dir = next(
+        (candidate for candidate in license_candidates if any(candidate.glob("*.txt"))),
+        None,
+    )
+    if license_dir is None:
+        raise SystemExit("no license text directory found next to manifest or at ./licenses")
+    for license_file in sorted(license_dir.glob("*.txt")):
         shutil.copy2(license_file, output / license_file.name)
 
     ffmpeg = manifest["ffmpeg"]
