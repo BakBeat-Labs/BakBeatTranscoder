@@ -96,7 +96,7 @@ index 07ddeb8..e3a6684 100644
    "x264|https://code.videolan.org/videolan/x264.git|stable"
    "x265|https://bitbucket.org/multicoreware/x265_git.git|4.1"
    "zimg|https://github.com/sekrit-twc/zimg.git|release-3.0.6"
-+  "aom|https://aomedia.googlesource.com/aom|10aece4157eb79315da205f39e19bf6ab3ee30d0"
++  "aom|https://aomedia.googlesource.com/aom|v3.12.1"
  )
  
  # ==================================================
