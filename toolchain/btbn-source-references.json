@@ -1,0 +1,529 @@
+{
+  "build_repo": "https://github.com/FFmpeg-Builds/FFmpeg-Builds.git",
+  "build_revision": "451e14d68f79cb7aa7916ff7f50961fc306ffb1f",
+  "build_tag": "autobuild-2026-12-06-12-40",
+  "ffmpeg_version": "n8.1.4-4-g49be4137df",
+  "ffmpeg_branch": "release/8.1",
+  "scripts": {
+    "scripts.d/10-mingw-std-threads.sh": {
+      "SCRIPT_REPO": "https://github.com/meganz/mingw-std-threads.git",
+      "SCRIPT_COMMIT": "c931bac289dd431f1dd30fc4a5d1a7be36668073"
+    },
+    "scripts.d/10-mingw.sh": {
+      "SCRIPT_REPO": "https://git.code.sf.net/p/mingw-w64/mingw-w64.git",
+      "SCRIPT_COMMIT": "41eb042358a52011b35350392130dcdc94a8ead8"
+    },
+    "scripts.d/10-xorg-macros.sh": {
+      "SCRIPT_REPO": "https://gitlab.freedesktop.org/xorg/util/macros.git",
+      "SCRIPT_COMMIT": "ea1e15a4909ac8b03b2c5a08ac3810b385985157"
+    },
+    "scripts.d/20-libiconv.sh": {
+      "SCRIPT_REPO": "https://git.savannah.gnu.org/git/libiconv.git",
+      "SCRIPT_REPO2": "https://git.savannah.gnu.org/git/gnulib.git",
+      "SCRIPT_COMMIT": "baaba39736e3b498e1597bf0e5e899b1f753fb01",
+      "SCRIPT_COMMIT2": "f9e4c24e9bf3f878a11505a8d06bec965f0fca02"
+    },
+    "scripts.d/20-zlib.sh": {
+      "SCRIPT_REPO": "https://github.com/madler/zlib.git",
+      "SCRIPT_COMMIT": "99623ef7097352da7993ba614161fd6a311e046e"
+    },
+    "scripts.d/25-fftw3.sh": {
+      "SCRIPT_REPO": "https://github.com/FFTW/fftw3.git",
+      "SCRIPT_COMMIT": "a7b679c528330cf6258253d6dcf5ec90552e6c93"
+    },
+    "scripts.d/25-fribidi.sh": {
+      "SCRIPT_REPO": "https://github.com/fribidi/fribidi.git",
+      "SCRIPT_COMMIT": "15393e4937aa95bcf865d92143735746aeb654fa"
+    },
+    "scripts.d/25-gmp.sh": {
+      "SCRIPT_REPO": "https://github.com/BtbN/gmplib.git",
+      "SCRIPT_COMMIT": "f9095918ead819c0a2340232891b5acac24b8085"
+    },
+    "scripts.d/25-libogg.sh": {
+      "SCRIPT_REPO": "https://github.com/xiph/ogg.git",
+      "SCRIPT_COMMIT": "06a5e0262cdc28aa4ae6797627a783b5010440f0"
+    },
+    "scripts.d/25-libpng.sh": {
+      "SCRIPT_REPO": "https://github.com/glennrp/libpng.git",
+      "SCRIPT_COMMIT": "5408ee7a2e56555cc4b0acc4051ae241fee38cf3"
+    },
+    "scripts.d/25-libxml2.sh": {
+      "SCRIPT_REPO": "https://github.com/GNOME/libxml2.git",
+      "SCRIPT_COMMIT": "21c8223ac091b81d5914c52eb20b1b063e29cb92"
+    },
+    "scripts.d/25-openssl.sh": {
+      "SCRIPT_REPO": "https://github.com/openssl/openssl.git",
+      "SCRIPT_COMMIT": "openssl-3.6.5"
+    },
+    "scripts.d/25-xz.sh": {
+      "SCRIPT_REPO": "https://github.com/tukaani-project/xz.git",
+      "SCRIPT_COMMIT": "f54febc540607b3bdee0a0e6793355df2a7e9f61"
+    },
+    "scripts.d/45-brotli.sh": {
+      "SCRIPT_REPO": "https://github.com/google/brotli.git",
+      "SCRIPT_COMMIT": "3dce8720b74194027c7b4cf42dee5bd159786df5"
+    },
+    "scripts.d/45-fonts/25-freetype.sh": {
+      "SCRIPT_REPO": "https://gitlab.freedesktop.org/freetype/freetype.git",
+      "SCRIPT_COMMIT": "dbb00e529e69a2be629a9ef98498e4f9b188aab1"
+    },
+    "scripts.d/45-fonts/35-fontconfig.sh": {
+      "SCRIPT_REPO": "https://gitlab.freedesktop.org/fontconfig/fontconfig.git",
+      "SCRIPT_COMMIT": "bb21be622280981392c0335fc22202fbba46d247"
+    },
+    "scripts.d/45-fonts/45-harfbuzz.sh": {
+      "SCRIPT_REPO": "https://github.com/harfbuzz/harfbuzz.git",
+      "SCRIPT_COMMIT": "8f1a4e0634a35182e5dd04401edcf57acf5eb12e"
+    },
+    "scripts.d/45-fonts/50-freetype.sh": {
+      "SCRIPT_REPO": "https://gitlab.freedesktop.org/freetype/freetype.git",
+      "SCRIPT_COMMIT": "dbb00e529e69a2be629a9ef98498e4f9b188aab1"
+    },
+    "scripts.d/45-lcms2.sh": {
+      "SCRIPT_REPO": "https://github.com/mm2/Little-CMS.git",
+      "SCRIPT_COMMIT": "ed288c301bd85eaabcb9e1ae0f73540c5f129e1e"
+    },
+    "scripts.d/45-libffi.sh": {
+      "SCRIPT_REPO": "https://github.com/libffi/libffi.git",
+      "SCRIPT_COMMIT": "de7afe7aa9e8ab7ac36429428a7222caae1e7988"
+    },
+    "scripts.d/45-libsamplerate.sh": {
+      "SCRIPT_REPO": "https://github.com/libsndfile/libsamplerate.git",
+      "SCRIPT_COMMIT": "0844c208f683527c08ea8a80acc13b398aa9c8bf"
+    },
+    "scripts.d/45-libudfread.sh": {
+      "SCRIPT_REPO": "https://code.videolan.org/videolan/libudfread.git",
+      "SCRIPT_COMMIT": "b0bc6957e7e07d5f35391f210596d9eb71cffdd9"
+    },
+    "scripts.d/45-libunibreak.sh": {
+      "SCRIPT_REPO": "https://github.com/adah1972/libunibreak.git",
+      "SCRIPT_COMMIT": "ff24f284a567a006c183b3507b6c650d6ec68b94"
+    },
+    "scripts.d/45-libvorbis.sh": {
+      "SCRIPT_REPO": "https://github.com/xiph/vorbis.git",
+      "SCRIPT_COMMIT": "1b75110b5a2754ba1931d82dd83cb822b266a21d"
+    },
+    "scripts.d/45-opencl.sh": {
+      "SCRIPT_REPO": "https://github.com/KhronosGroup/OpenCL-Headers.git",
+      "SCRIPT_REPO2": "https://github.com/KhronosGroup/OpenCL-ICD-Loader.git",
+      "SCRIPT_COMMIT": "82f60316cc142e7b21dc1d8983b26de18858fbd9",
+      "SCRIPT_COMMIT2": "d0be526adb156de7f701024acc811182c984d4c5"
+    },
+    "scripts.d/45-pcre2.sh": {
+      "SCRIPT_REPO": "https://github.com/PCRE2Project/pcre2.git",
+      "SCRIPT_COMMIT": "49d26bca00694ae940adde6d8bd056d8bfc168fa"
+    },
+    "scripts.d/45-pixman.sh": {
+      "SCRIPT_REPO": "https://gitlab.freedesktop.org/pixman/pixman.git",
+      "SCRIPT_COMMIT": "b88b92e512a33a222e08352e87ff90a57d33c7b5"
+    },
+    "scripts.d/45-pulseaudio.sh": {
+      "SCRIPT_REPO": "https://gitlab.freedesktop.org/pulseaudio/pulseaudio.git",
+      "SCRIPT_COMMIT": "819f2c06ccdc105739e1c714de968f2af1d3e205"
+    },
+    "scripts.d/45-vmaf.sh": {
+      "SCRIPT_REPO": "https://github.com/Netflix/vmaf.git",
+      "SCRIPT_COMMIT": "cf677baaa039723876fff8c2677164f25102e684"
+    },
+    "scripts.d/45-x11/10-xcbproto.sh": {
+      "SCRIPT_REPO": "https://gitlab.freedesktop.org/xorg/proto/xcbproto.git",
+      "SCRIPT_COMMIT": "dea37a7033abfdef3376dc9ad5e8756e9fee959b"
+    },
+    "scripts.d/45-x11/10-xproto.sh": {
+      "SCRIPT_REPO": "https://gitlab.freedesktop.org/xorg/proto/xorgproto.git",
+      "SCRIPT_COMMIT": "6d3907b6d5dc4aa7d7ee6ee5d7d8714e7466630b"
+    },
+    "scripts.d/45-x11/10-xtrans.sh": {
+      "SCRIPT_REPO": "https://gitlab.freedesktop.org/xorg/lib/libxtrans.git",
+      "SCRIPT_COMMIT": "79f6b0bfe2170496e8c37626043d009f4cd3f1e1"
+    },
+    "scripts.d/45-x11/20-libxau.sh": {
+      "SCRIPT_REPO": "https://gitlab.freedesktop.org/xorg/lib/libxau.git",
+      "SCRIPT_COMMIT": "be1daeb909f1d678e7859ac1555e90b4e768d5c4"
+    },
+    "scripts.d/45-x11/30-libxcb.sh": {
+      "SCRIPT_REPO": "https://gitlab.freedesktop.org/xorg/lib/libxcb.git",
+      "SCRIPT_COMMIT": "aa7f3256060451ad65a38feeccf792f44181a4e0"
+    },
+    "scripts.d/45-x11/40-libx11.sh": {
+      "SCRIPT_REPO": "https://gitlab.freedesktop.org/xorg/lib/libx11.git",
+      "SCRIPT_COMMIT": "bf893321132251b17b5224fa8830787b45aec4f6"
+    },
+    "scripts.d/45-x11/50-libxext.sh": {
+      "SCRIPT_REPO": "https://gitlab.freedesktop.org/xorg/lib/libxext.git",
+      "SCRIPT_COMMIT": "4770cdff013c036ba4f043b2c895d1b0bfeb0973"
+    },
+    "scripts.d/45-x11/50-libxfixes.sh": {
+      "SCRIPT_REPO": "https://gitlab.freedesktop.org/xorg/lib/libxfixes.git",
+      "SCRIPT_COMMIT": "156e1e39c518f0443073e9c27071e4eceb02e3c0"
+    },
+    "scripts.d/45-x11/50-libxi.sh": {
+      "SCRIPT_REPO": "https://gitlab.freedesktop.org/xorg/lib/libxi.git",
+      "SCRIPT_COMMIT": "9584453906a144fb8b4dbe92d9bf79219391f8e1"
+    },
+    "scripts.d/45-x11/50-libxinerama.sh": {
+      "SCRIPT_REPO": "https://gitlab.freedesktop.org/xorg/lib/libxinerama.git",
+      "SCRIPT_COMMIT": "92d8f35d672537721dcd3a071d04306aa065c29b"
+    },
+    "scripts.d/45-x11/50-libxrender.sh": {
+      "SCRIPT_REPO": "https://gitlab.freedesktop.org/xorg/lib/libxrender.git",
+      "SCRIPT_COMMIT": "3aff9046bc91b31cc3dd6974876c29bc309a250a"
+    },
+    "scripts.d/45-x11/50-libxscrnsaver.sh": {
+      "SCRIPT_REPO": "https://gitlab.freedesktop.org/xorg/lib/libxscrnsaver.git",
+      "SCRIPT_COMMIT": "723953c9a8dba44bcb1866cf06a54be74fbb8089"
+    },
+    "scripts.d/45-x11/50-libxxf86vm.sh": {
+      "SCRIPT_REPO": "https://gitlab.freedesktop.org/xorg/lib/libxxf86vm.git",
+      "SCRIPT_COMMIT": "cf0c73fe2d5847eec3fb966487769f460c722cc4"
+    },
+    "scripts.d/45-x11/60-libglvnd.sh": {
+      "SCRIPT_REPO": "https://gitlab.freedesktop.org/glvnd/libglvnd.git",
+      "SCRIPT_COMMIT": "8731041dbd78566bffafb5145aec8b8df8b5260e"
+    },
+    "scripts.d/45-x11/60-libxcursor.sh": {
+      "SCRIPT_REPO": "https://gitlab.freedesktop.org/xorg/lib/libxcursor.git",
+      "SCRIPT_COMMIT": "15efad7ccd035f5d1ddc8d437e047569d1775fa7"
+    },
+    "scripts.d/45-x11/60-libxrandr.sh": {
+      "SCRIPT_REPO": "https://gitlab.freedesktop.org/xorg/lib/libxrandr.git",
+      "SCRIPT_COMMIT": "cc7082d2af97458dbb6d7e4bbda7b8884030e05f"
+    },
+    "scripts.d/45-x11/60-libxv.sh": {
+      "SCRIPT_REPO": "https://gitlab.freedesktop.org/xorg/lib/libxv.git",
+      "SCRIPT_COMMIT": "f315ec50fcad9bdbaed46c3e78dc5e7fe209f933"
+    },
+    "scripts.d/45-xxhash.sh": {
+      "SCRIPT_REPO": "https://github.com/Cyan4973/xxHash.git",
+      "SCRIPT_COMMIT": "2ec67caeb18ec15ae60c0853174331089acddfc0"
+    },
+    "scripts.d/45-zstd.sh": {
+      "SCRIPT_REPO": "https://github.com/facebook/zstd.git",
+      "SCRIPT_COMMIT": "de6359d7ea2949afa1407ed2fc2423777ebf1e23"
+    },
+    "scripts.d/47-vulkan/40-vulkan-headers.sh": {
+      "SCRIPT_REPO": "https://github.com/KhronosGroup/Vulkan-Headers.git",
+      "SCRIPT_COMMIT": "v1.4.368"
+    },
+    "scripts.d/47-vulkan/45-vulkan-loader.sh": {
+      "SCRIPT_REPO": "https://github.com/BtbN/Vulkan-Shim-Loader.git",
+      "SCRIPT_REPO2": "https://github.com/KhronosGroup/Vulkan-Headers.git",
+      "SCRIPT_COMMIT": "65b3936528cd92eb4ea3de485d03f858a3850484",
+      "SCRIPT_COMMIT2": "v1.4.368"
+    },
+    "scripts.d/47-vulkan/50-shaderc.sh": {
+      "SCRIPT_REPO": "https://github.com/google/shaderc.git",
+      "SCRIPT_COMMIT": "05814952134d09f8b54ae925afe578fc341cf6c1"
+    },
+    "scripts.d/47-vulkan/55-spirv-cross.sh": {
+      "SCRIPT_REPO": "https://github.com/KhronosGroup/SPIRV-Cross.git",
+      "SCRIPT_COMMIT": "57e4efcc84112abcd426dc5ec248b5339bee04f2"
+    },
+    "scripts.d/47-vulkan/60-spirv-headers.sh": {
+      "SCRIPT_REPO": "https://github.com/KhronosGroup/SPIRV-Headers.git",
+      "SCRIPT_COMMIT": "5c6004e758e0c80185ef2cee93ae5c10fa342a5b"
+    },
+    "scripts.d/50-amf.sh": {
+      "SCRIPT_REPO": "https://github.com/GPUOpen-LibrariesAndSDKs/AMF.git",
+      "SCRIPT_COMMIT": "57ee0cfb0e1a08d9041f77435653794c1b012be0"
+    },
+    "scripts.d/50-aom.sh": {
+      "SCRIPT_REPO": "https://aomedia.googlesource.com/aom",
+      "SCRIPT_COMMIT": "aac27b8f291ed449fac576bcce0ad0ca189be851"
+    },
+    "scripts.d/50-avisynth.sh": {
+      "SCRIPT_REPO": "https://github.com/AviSynth/AviSynthPlus.git",
+      "SCRIPT_COMMIT": "5da089a5889a69ebacc25139c7718b4ab12f3cfb"
+    },
+    "scripts.d/50-chromaprint.sh": {
+      "SCRIPT_REPO": "https://github.com/acoustid/chromaprint.git",
+      "SCRIPT_COMMIT": "3b38c100022bdfb49be7797c4828a476f1621d55"
+    },
+    "scripts.d/50-dav1d.sh": {
+      "SCRIPT_REPO": "https://code.videolan.org/videolan/dav1d.git",
+      "SCRIPT_COMMIT": "6c7bee685677fd997a431302be4fea8ea4017606"
+    },
+    "scripts.d/50-davs2.sh": {
+      "SCRIPT_REPO": "https://github.com/pkuvcl/davs2.git",
+      "SCRIPT_COMMIT": "b41cf117452e2d73d827f02d3e30aa20f1c721ac"
+    },
+    "scripts.d/50-dvd/30-libdvdcss.sh": {
+      "SCRIPT_REPO": "https://code.videolan.org/videolan/libdvdcss.git",
+      "SCRIPT_COMMIT": "811ce97a1d4d1c9d936f4b2707f533a9ef768251"
+    },
+    "scripts.d/50-dvd/40-libdvdread.sh": {
+      "SCRIPT_REPO": "https://code.videolan.org/videolan/libdvdread.git",
+      "SCRIPT_COMMIT": "0f30df53125b564ef45903714403ce0a1e6c5e9e"
+    },
+    "scripts.d/50-dvd/50-libdvdnav.sh": {
+      "SCRIPT_REPO": "https://code.videolan.org/videolan/libdvdnav.git",
+      "SCRIPT_COMMIT": "8147ccd35e5aae4afdd21171cf7b6b4d8f179d28"
+    },
+    "scripts.d/50-fdk-aac.sh": {
+      "SCRIPT_REPO": "https://github.com/mstorsjo/fdk-aac.git",
+      "SCRIPT_COMMIT": "ec82feb39662ac77e24ee9b324d5962e91bc79c5"
+    },
+    "scripts.d/50-ffnvcodec.sh": {
+      "SCRIPT_REPO": "https://github.com/FFmpeg/nv-codec-headers.git",
+      "SCRIPT_REPO2": "https://github.com/FFmpeg/nv-codec-headers.git",
+      "SCRIPT_REPO3": "https://github.com/FFmpeg/nv-codec-headers.git",
+      "SCRIPT_COMMIT": "f2053071ea93137255b6dcf42e9b4c9e0965a44e",
+      "SCRIPT_COMMIT2": "ced4f8eba3ba5dd431932cba17928f0dffdaeb2b",
+      "SCRIPT_COMMIT3": "833faee5f7b8d3f56444347c587f4aed11ee213f"
+    },
+    "scripts.d/50-frei0r.sh": {
+      "SCRIPT_REPO": "https://github.com/dyne/frei0r.git",
+      "SCRIPT_COMMIT": "f09dad3aeb8160244febac49589e47a1513549d4"
+    },
+    "scripts.d/50-gme.sh": {
+      "SCRIPT_REPO": "https://github.com/libgme/game-music-emu.git",
+      "SCRIPT_COMMIT": "8238afd9503a59ffcec0e2685584d5ce819ad7c6"
+    },
+    "scripts.d/50-kvazaar.sh": {
+      "SCRIPT_REPO": "https://github.com/ultravideo/kvazaar.git",
+      "SCRIPT_COMMIT": "ec7562da7f5971f9fa3f984db358371e74bf3c7d"
+    },
+    "scripts.d/50-lcevcdec.sh": {
+      "SCRIPT_REPO": "https://github.com/v-novaltd/LCEVCdec.git",
+      "SCRIPT_COMMIT": "e295d8438ba554bc541fb269baa9cbd567b626a8"
+    },
+    "scripts.d/50-libaribb24.sh": {
+      "SCRIPT_REPO": "https://github.com/nkoriyama/aribb24.git",
+      "SCRIPT_COMMIT": "5e9be272f96e00f15a2f3c5f8ba7e124862aec38"
+    },
+    "scripts.d/50-libaribcaption.sh": {
+      "SCRIPT_REPO": "https://github.com/xqq/libaribcaption.git",
+      "SCRIPT_COMMIT": "d59c9d6403645dd7e8098b02b887a6723b15259b"
+    },
+    "scripts.d/50-libass.sh": {
+      "SCRIPT_REPO": "https://github.com/libass/libass.git",
+      "SCRIPT_COMMIT": "21b5a54fceff49c126c201d4b51c6445287a5072"
+    },
+    "scripts.d/50-libbluray.sh": {
+      "SCRIPT_REPO": "https://code.videolan.org/videolan/libbluray.git",
+      "SCRIPT_COMMIT": "4613535451af402c6d72665e8cd88be1b29c9158"
+    },
+    "scripts.d/50-libcurl/40-libpsl.sh": {
+      "SCRIPT_REPO": "https://github.com/rockdaboot/libpsl.git",
+      "SCRIPT_REPO2": "https://github.com/publicsuffix/list.git",
+      "SCRIPT_COMMIT": "88331dae18f1824ab033f7e77880cf65814fc21a",
+      "SCRIPT_COMMIT2": "ee4f2faaca9387a7cf3d433e68484b82c9542543"
+    },
+    "scripts.d/50-libcurl/40-nghttp2.sh": {
+      "SCRIPT_REPO": "https://github.com/nghttp2/nghttp2.git",
+      "SCRIPT_COMMIT": "c785bf23f9d77966085ae1b32717f3e8c8d12090"
+    },
+    "scripts.d/50-libcurl/40-nghttp3.sh": {
+      "SCRIPT_REPO": "https://github.com/ngtcp2/nghttp3.git",
+      "SCRIPT_COMMIT": "e06a63ac6a0267149b480cd7fe04c8ea9a366d9e"
+    },
+    "scripts.d/50-libcurl/40-ngtcp2.sh": {
+      "SCRIPT_REPO": "https://github.com/ngtcp2/ngtcp2.git",
+      "SCRIPT_COMMIT": "9595a0dda7990b95cc2ff728d2524d7db0a8b7f3"
+    },
+    "scripts.d/50-libcurl/50-libcurl.sh": {
+      "SCRIPT_REPO": "https://github.com/curl/curl.git",
+      "SCRIPT_COMMIT": "d999cc6c6bb1f73ca60593355e522f97240317ad"
+    },
+    "scripts.d/50-libjxl/50-libjxl.sh": {
+      "SCRIPT_REPO": "https://github.com/libjxl/libjxl.git",
+      "SCRIPT_COMMIT": "a14f4e0ff32c07cbd19eae144c850e8bbfee2261"
+    },
+    "scripts.d/50-libmp3lame.sh": {
+      "SCRIPT_REPO": "https://svn.code.sf.net/p/lame/svn/trunk/lame",
+      "SCRIPT_REV": "7153"
+    },
+    "scripts.d/50-libopus.sh": {
+      "SCRIPT_REPO": "https://github.com/xiph/opus.git",
+      "SCRIPT_COMMIT": "f1afc4222aff7c5456d27581ec618ae64158fbe1"
+    },
+    "scripts.d/50-libplacebo.sh": {
+      "SCRIPT_REPO": "https://code.videolan.org/videolan/libplacebo.git",
+      "SCRIPT_COMMIT": "e608e5b799b6515af2689fddbbed66ffae7b724c"
+    },
+    "scripts.d/50-librist/40-mbedtls.sh": {
+      "SCRIPT_REPO": "https://github.com/ARMmbed/mbedtls.git",
+      "SCRIPT_COMMIT": "v4.3.0"
+    },
+    "scripts.d/50-librist/50-librist.sh": {
+      "SCRIPT_REPO": "https://code.videolan.org/rist/librist.git",
+      "SCRIPT_COMMIT": "a911bee8904d88beb1ccd3349ff9a3de1cadc1a6"
+    },
+    "scripts.d/50-librsvg/10-glib.sh": {
+      "SCRIPT_REPO": "https://github.com/GNOME/glib.git",
+      "SCRIPT_COMMIT": "5cf924587ed152260d85c6ca8733546bcad5ee42"
+    },
+    "scripts.d/50-librsvg/20-cairo.sh": {
+      "SCRIPT_REPO": "https://gitlab.freedesktop.org/cairo/cairo.git",
+      "SCRIPT_COMMIT": "07adef44b00a9765e9bdb92c4e6f3772debc83c2"
+    },
+    "scripts.d/50-librsvg/30-pango.sh": {
+      "SCRIPT_REPO": "https://github.com/GNOME/pango.git",
+      "SCRIPT_COMMIT": "6bd640fdbdfe4d751cc17e0fff25caa6a372d303"
+    },
+    "scripts.d/50-librsvg/99-librsvg.sh": {
+      "SCRIPT_REPO": "https://github.com/GNOME/librsvg.git",
+      "SCRIPT_COMMIT": "a6ab2529560de5e17551a9ca3ed9e8a9b9bc9a2e"
+    },
+    "scripts.d/50-libssh.sh": {
+      "SCRIPT_REPO": "https://gitlab.com/libssh/libssh-mirror.git",
+      "SCRIPT_COMMIT": "5138d46fd3b844d525b05938bf55a6d0d924c8d2"
+    },
+    "scripts.d/50-libtheora.sh": {
+      "SCRIPT_REPO": "https://github.com/xiph/theora.git",
+      "SCRIPT_COMMIT": "28fd5ec77f0ad0e07a371cef1047828116f6bd8a"
+    },
+    "scripts.d/50-libvpx.sh": {
+      "SCRIPT_REPO": "https://chromium.googlesource.com/webm/libvpx",
+      "SCRIPT_COMMIT": "7e000a41a7727d5b9477dbbe5727431560d6a16c"
+    },
+    "scripts.d/50-libwebp.sh": {
+      "SCRIPT_REPO": "https://chromium.googlesource.com/webm/libwebp",
+      "SCRIPT_COMMIT": "67b8354c37d21f36d6d5cdd027ca0bcf94d3243d"
+    },
+    "scripts.d/50-libzmq.sh": {
+      "SCRIPT_REPO": "https://github.com/zeromq/libzmq.git",
+      "SCRIPT_COMMIT": "46493370217ac135246617fa2f6ac819d8b61bfc"
+    },
+    "scripts.d/50-lilv/96-lv2.sh": {
+      "SCRIPT_REPO": "https://github.com/lv2/lv2.git",
+      "SCRIPT_COMMIT": "3c57dae600a5ad8d05acd53ee3490f7d91cb7be6"
+    },
+    "scripts.d/50-lilv/96-serd.sh": {
+      "SCRIPT_REPO": "https://github.com/drobilla/serd.git",
+      "SCRIPT_COMMIT": "b621b0bc790d1e8102d3138ead16b974ddda8432"
+    },
+    "scripts.d/50-lilv/96-zix.sh": {
+      "SCRIPT_REPO": "https://github.com/drobilla/zix.git",
+      "SCRIPT_COMMIT": "17d632393f5addb6fa24dda2927b96515407cca7"
+    },
+    "scripts.d/50-lilv/97-sord.sh": {
+      "SCRIPT_REPO": "https://github.com/drobilla/sord.git",
+      "SCRIPT_COMMIT": "4b5232bb91e7f2f1b84df384494d073fabbcd312"
+    },
+    "scripts.d/50-lilv/98-sratom.sh": {
+      "SCRIPT_REPO": "https://github.com/lv2/sratom.git",
+      "SCRIPT_COMMIT": "9e8ee84eed502e6030ce8bb49694fd28542b08fc"
+    },
+    "scripts.d/50-lilv/99-lilv.sh": {
+      "SCRIPT_REPO": "https://github.com/lv2/lilv.git",
+      "SCRIPT_COMMIT": "4b8f30055fa5cb4134a2eb45fc1555bc04289314"
+    },
+    "scripts.d/50-onevpl.sh": {
+      "SCRIPT_REPO": "https://github.com/intel/libvpl.git",
+      "SCRIPT_COMMIT": "412c5cffe3022d5ebb8a955c3b30afe7bd2e3929"
+    },
+    "scripts.d/50-openal.sh": {
+      "SCRIPT_REPO": "https://github.com/kcat/openal-soft.git",
+      "SCRIPT_COMMIT": "0609c8df5848040a13d67d790ac65ed95fad265f"
+    },
+    "scripts.d/50-openapv.sh": {
+      "SCRIPT_REPO": "https://github.com/AcademySoftwareFoundation/openapv.git",
+      "SCRIPT_COMMIT": "3f0291391dbb1fbc27229b2543aad4ce778b0d72"
+    },
+    "scripts.d/50-opencore-amr.sh": {
+      "SCRIPT_REPO": "https://git.code.sf.net/p/opencore-amr/code",
+      "SCRIPT_COMMIT": "7dba8c32238418ce0b316a852b2224df586ca896"
+    },
+    "scripts.d/50-openh264.sh": {
+      "SCRIPT_REPO": "https://github.com/cisco/openh264.git",
+      "SCRIPT_COMMIT": "1bca62311e447fd9c39fc93de2c4b96cd5ce971c"
+    },
+    "scripts.d/50-openjpeg.sh": {
+      "SCRIPT_REPO": "https://github.com/uclouvain/openjpeg.git",
+      "SCRIPT_COMMIT": "8314119b067c0fc77834731168daaebd379fdb12"
+    },
+    "scripts.d/50-openmpt.sh": {
+      "SCRIPT_REPO": "https://github.com/OpenMPT/openmpt.git",
+      "SCRIPT_COMMIT": "ad7ba02b3fd1212e65cca02c41476af4368491ce"
+    },
+    "scripts.d/50-rav1e.sh": {
+      "SCRIPT_REPO": "https://github.com/xiph/rav1e.git",
+      "SCRIPT_COMMIT": "31435de9d76fddd38f6dcc31d4014574cebb2092"
+    },
+    "scripts.d/50-rubberband.sh": {
+      "SCRIPT_REPO": "https://github.com/breakfastquay/rubberband.git",
+      "SCRIPT_COMMIT": "e4296ac80b1170018a110bc326fd0d45a0eb27d6"
+    },
+    "scripts.d/50-sdl.sh": {
+      "SCRIPT_REPO": "https://github.com/libsdl-org/SDL.git",
+      "SCRIPT_COMMIT": "fe30456e94e89ef2cab50172121bffb7f7f50830"
+    },
+    "scripts.d/50-snappy.sh": {
+      "SCRIPT_REPO": "https://github.com/google/snappy.git",
+      "SCRIPT_COMMIT": "946606459314e55d029c85f9a8c46f8809467f0f"
+    },
+    "scripts.d/50-soxr.sh": {
+      "SCRIPT_REPO": "https://git.code.sf.net/p/soxr/code",
+      "SCRIPT_COMMIT": "945b592b70470e29f917f4de89b4281fbbd540c0"
+    },
+    "scripts.d/50-srt.sh": {
+      "SCRIPT_REPO": "https://github.com/Haivision/srt.git",
+      "SCRIPT_COMMIT": "23af65f7dafb0f65b80312b859f80aeece557924"
+    },
+    "scripts.d/50-svtav1.sh": {
+      "SCRIPT_REPO": "https://github.com/AOMediaCodec/SVT-AV1.git",
+      "SCRIPT_COMMIT": "5fdf6b2f373bd96256bb6b45f892077b1b4431d9"
+    },
+    "scripts.d/50-twolame.sh": {
+      "SCRIPT_REPO": "https://github.com/njh/twolame.git",
+      "SCRIPT_COMMIT": "6fced852d4d5cfad58cf9dbe3ea619b08e87d398"
+    },
+    "scripts.d/50-uavs3d.sh": {
+      "SCRIPT_REPO": "https://github.com/uavs3/uavs3d.git",
+      "SCRIPT_COMMIT": "0e20d2c291853f196c68922a264bcd8471d75b68"
+    },
+    "scripts.d/50-vaapi/30-libpciaccess.sh": {
+      "SCRIPT_REPO": "https://gitlab.freedesktop.org/xorg/lib/libpciaccess.git",
+      "SCRIPT_COMMIT": "e33aa5fd28f63b9842e36c1a8a954577eec042e3"
+    },
+    "scripts.d/50-vaapi/40-libdrm.sh": {
+      "SCRIPT_REPO": "https://gitlab.freedesktop.org/mesa/drm.git",
+      "SCRIPT_COMMIT": "33fab8cbca7f7581e955a675597d14412702edc4"
+    },
+    "scripts.d/50-vaapi/50-libva.sh": {
+      "SCRIPT_REPO": "https://github.com/intel/libva.git",
+      "SCRIPT_COMMIT": "f052e984e0c8bf10784198cc311b23c567b1367f"
+    },
+    "scripts.d/50-vapoursynth.sh": {
+      "SCRIPT_REPO": "https://github.com/vapoursynth/vapoursynth.git",
+      "SCRIPT_COMMIT": "R82"
+    },
+    "scripts.d/50-vidstab.sh": {
+      "SCRIPT_REPO": "https://github.com/georgmartius/vid.stab.git",
+      "SCRIPT_COMMIT": "e2445c4081658318223762a696eb1c645c2d7168"
+    },
+    "scripts.d/50-vvenc.sh": {
+      "SCRIPT_REPO": "https://github.com/fraunhoferhhi/vvenc.git",
+      "SCRIPT_COMMIT": "7804c92e133983e5d81c88d0ae642201d73ee457"
+    },
+    "scripts.d/50-whisper.sh": {
+      "SCRIPT_REPO": "https://github.com/ggml-org/whisper.cpp.git",
+      "SCRIPT_COMMIT": "aba02defd6bb6ff5de63721c21e3456645c153e2"
+    },
+    "scripts.d/50-x264.sh": {
+      "SCRIPT_REPO": "https://code.videolan.org/videolan/x264.git",
+      "SCRIPT_COMMIT": "0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee"
+    },
+    "scripts.d/50-x265.sh": {
+      "SCRIPT_REPO": "https://github.com/Multicorewareinc/x265.git",
+      "SCRIPT_COMMIT": "217c4f9b88a06513afb7ea44d55b832d6618f80c"
+    },
+    "scripts.d/50-xavs2.sh": {
+      "SCRIPT_REPO": "https://github.com/pkuvcl/xavs2.git",
+      "SCRIPT_COMMIT": "eae1e8b9d12468059bdd7dee893508e470fa83d8"
+    },
+    "scripts.d/50-xvid.sh": {
+      "SCRIPT_REPO": "https://svn.xvid.org/trunk/xvidcore",
+      "SCRIPT_REV": "2204"
+    },
+    "scripts.d/50-zimg.sh": {
+      "SCRIPT_REPO": "https://github.com/sekrit-twc/zimg.git",
+      "SCRIPT_COMMIT": "67e0603271c080e22c8429856dd4a8a56587e61e"
+    },
+    "scripts.d/50-zvbi.sh": {
+      "SCRIPT_REPO": "https://github.com/zapping-vbi/zvbi",
+      "SCRIPT_COMMIT": "34bb6f660c5c1bacd4a66cc7b22311e4ca3c1ab5"
+    }
+  }
+}

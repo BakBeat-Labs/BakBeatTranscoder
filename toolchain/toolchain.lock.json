@@ -33,6 +33,7 @@
       "--enable-libass",
       "--enable-libmp3lame",
       "--enable-libxvid",
+      "--enable-libaom",
       "--enable-libwebp",
       "--enable-libopenjpeg",
       "--enable-libtheora",
@@ -67,7 +68,8 @@
       "mjpeg",
       "libvpx",
       "libvpx-vp9",
-      "vorbis"
+      "vorbis",
+      "libaom-av1"
     ],
     "required_decoders": [
       "h264",
@@ -91,10 +93,6 @@
       "--enable-libx264",
       "--enable-libx265",
       "--enable-libxvid"
-    ],
-    "optional_encoders": [
-      "libaom-av1",
-      "libvorbis"
     ]
   },
   "ffmpeg_dependencies": [
@@ -305,6 +303,14 @@
       "revision": "f819b14e8f39d1282400b0d9543e8ef73c1b2bbd",
       "license": "WTFPL",
       "relationship": "statically linked into FFmpeg"
+    },
+    {
+      "name": "aom",
+      "source": "https://aomedia.googlesource.com/aom",
+      "ref": "v3.12.1",
+      "revision": "10aece4157eb79315da205f39e19bf6ab3ee30d0",
+      "license": "BSD-2-Clause",
+      "relationship": "statically linked into FFmpeg"
     }
   ],
   "tools": {
@@ -346,6 +352,7 @@
         "source": "https://github.com/BakBeat-Labs/FFmpeg-arm-silicon.git",
         "commit": "36624bd13388e1809e1e9728fbe6c22dc319e207",
         "patches": [
+          "patches/ffmpeg-arm-silicon-enable-libaom.patch",
           "patches/ffmpeg-arm-silicon-enable-libx265.patch",
           "patches/ffmpeg-arm-silicon-lame-config-sub.patch"
         ],
@@ -359,7 +366,16 @@
       "source_sha256": "8b309a5a7024eb1b5e34d2fed70a329f5194b50cdfbcd5b26ddff9f879a78089",
       "ffmpeg_version": "n8.1.4-4-g49be4137df",
       "license": "GPL-3.0-or-later",
-      "archive": "bbt-linux-x86_64.tar.gz"
+      "archive": "bbt-linux-x86_64.tar.gz",
+      "source_correspondence": {
+        "build_repo": "https://github.com/FFmpeg-Builds/FFmpeg-Builds.git",
+        "build_revision": "451e14d68f79cb7aa7916ff7f50961fc306ffb1f",
+        "build_tag": "autobuild-2026-12-06-12-40",
+        "ffmpeg_version": "n8.1.4-4-g49be4137df",
+        "ffmpeg_branch": "release/8.1",
+        "build_scripts_sha256": "2674e542dbb2a16706f85fe8662433e8a2ec03afe3446856768c8ce8abe138b8",
+        "references": "toolchain/btbn-source-references.json"
+      }
     },
     "windows-x86_64": {
       "build": "prebuilt",
@@ -367,7 +383,16 @@
       "source_sha256": "8e01578448bbc41105c7d5f1d7310c1c20675cf44f84fee56522b56c8c76d34e",
       "ffmpeg_version": "n8.1.4-4-g49be4137df",
       "license": "GPL-3.0-or-later",
-      "archive": "bbt-windows-x86_64-unsigned.zip"
+      "archive": "bbt-windows-x86_64-unsigned.zip",
+      "source_correspondence": {
+        "build_repo": "https://github.com/FFmpeg-Builds/FFmpeg-Builds.git",
+        "build_revision": "451e14d68f79cb7aa7916ff7f50961fc306ffb1f",
+        "build_tag": "autobuild-2026-12-06-12-40",
+        "ffmpeg_version": "n8.1.4-4-g49be4137df",
+        "ffmpeg_branch": "release/8.1",
+        "build_scripts_sha256": "2674e542dbb2a16706f85fe8662433e8a2ec03afe3446856768c8ce8abe138b8",
+        "references": "toolchain/btbn-source-references.json"
+      }
     }
   },
   "rust": {

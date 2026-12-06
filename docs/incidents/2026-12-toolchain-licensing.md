@@ -21,7 +21,7 @@ FFmpeg is a separate executable. The applications do not link FFmpeg/Libav.
 | atracdenc/libsndfile unpinned and mislicensed | macOS/Windows/BBT/Sync | Exact source and LGPL obligations | Pinned atracdenc 0.2.3+cb170709 and libsndfile 1.2.2; manifest records LGPL-2.1; source bundle includes both | Linux run 47689514196 and Windows run 47692003717 passed | Implemented; verified |
 | Downstream apps carried unverified binaries | BakBeatMac, SyncMac, SyncWin | Hash/capability/compliance checks | Central manifest and downstream verification requirements added | Downstream integration pending | In progress |
 | Historical releases lack corresponding source | v1.1.0/v1.2.5/v1.3.1; BakBeat tags; Sync current | Historical source/notices/cure | Historical inventory and source recovery documented; release withdrawal not authorized | See historical section | Owner decision required |
-| Store channels may conflict with GPL/full profile | Mac App Store, Microsoft Store | Channel-specific terms | Direct full-GPL profile implemented; store profile/terms unresolved | Owner/legal decision required | Blocked on owner decision |
+| Store channels may conflict with GPL/full profile | Mac App Store, Microsoft Store | Channel-specific terms | Direct full-GPL profile implemented; Apple-specific conflict and Microsoft viability analyzed | `docs/legal/store-distribution-analysis.md`; Mac Store requires separate non-GPL profile | Business decision on store profile |
 
 ## Historical binary inventory
 
@@ -40,7 +40,7 @@ Exact historical dependency commits for old prebuilt binaries and atracdenc/libs
 1. Whether to approve the full GPL profile for Mac App Store and Microsoft Store submissions, or authorize a separate reduced store profile.
 2. Whether to publish corrective releases, notices, or source offers for historical distributions.
 3. Whether to withdraw or replace historical assets (not done without approval).
-4. Legal review of store terms, EULAs, and corresponding-source language where the technical record is complete but the terms are not dispositive.
+4. Business approval for which store channel uses which profile; no attorney sign-off is a release prerequisite. Objective license/store analysis is in `docs/legal/store-distribution-analysis.md`.
 
 ## Build evidence
 
@@ -77,6 +77,6 @@ Exact historical dependency commits for old prebuilt binaries and atracdenc/libs
 - Final BakBeatMac DMG, BakBeatSyncMac app bundle, and BakBeatSyncWin MSIX/publish artifact were not built in this environment. Their packaging/signing paths now call the verification gate, but final artifact inspection still needs to run in the respective macOS/Windows build environments.
 - Store-channel approval remains an owner decision; the full-GPL profile is implemented for direct distributions.
 
-## Explicit capability limitation
+## AV1 capability
 
-- `libaom-av1` is optional in the lock manifest. The current macOS fork does not build libaom, so runtime capability reporting now truthfully reports AV1 as unavailable on macOS; Windows and Linux GPL builds include AV1. The code mapping and platform support were not removed. Adding libaom to the macOS source build or accepting the platform difference requires an owner decision and a new verified build.
+- `libaom-av1` is now a required encoder. The macOS fork builds pinned libaom 3.12.1 commit `10aece4157eb79315da205f39e19bf6ab3ee30d0`, and the distribution smoke test performs an actual AV1 encode. Windows/Linux already include libaom-av1.

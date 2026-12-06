@@ -231,6 +231,18 @@ jobs:
       # archive is created. The strict suite uses dist/ffmpeg, dist/ffprobe,
       # and dist/atracdenc for both fixtures and BBT subprocesses.
 
+      - name: Verify atracdenc relinkability and package relink kit
+        run: |
+          ATRA=$(find atracdenc-build -type f -name atracdenc -not -name '*.cmake' | head -1)
+          test -n "$ATRA"
+          rm -f "$ATRA"
+          cmake --build atracdenc-build --config Release --target atracdenc
+          test -x "$ATRA"
+          "$ATRA" -h >/dev/null
+          mkdir -p dist/relink
+          tar -czf dist/relink/atracdenc-relink-kit.tar.gz atracdenc-build libsndfile-install
+          printf 'atracdenc LGPL-2.1 relink kit\n\nObject files, static libsndfile, CMake link metadata, and build configuration are included.\nRe-run the recorded CMake target after replacing libsndfile to relink atracdenc.\n' > dist/relink/RELINK.md
+
       - name: Validate locked toolchain
         run: |
           python3 scripts/toolchain/verify_toolchain.py \
@@ -274,9 +286,18 @@ jobs:
 
       # ── Upload artifact ────────────────────────────────────────────────────
 
+      - name: Generate corresponding source
+        run: |
+          python3 scripts/toolchain/fetch_sources.py \
+            --manifest toolchain/toolchain.lock.json \
+            --platform "${{ matrix.platform }}" \
+            --output source-dist
+
       - name: Upload test artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.platform }}
-          path: ${{ matrix.archive }}
+          path: |
+            ${{ matrix.archive }}
+            source-dist/*.tar.gz
           retention-days: 3

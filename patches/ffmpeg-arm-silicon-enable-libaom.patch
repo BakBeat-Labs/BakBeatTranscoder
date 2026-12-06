@@ -1,0 +1,110 @@
+diff --git a/scripts/build-deps/aom.sh b/scripts/build-deps/aom.sh
+new file mode 100755
+index 0000000..9cd6a47
+--- /dev/null
++++ b/scripts/build-deps/aom.sh
+@@ -0,0 +1,64 @@
++#!/usr/bin/env bash
++set -euo pipefail
++
++source "$(dirname "$0")/../env.sh"
++source "$(dirname "$0")/../build-static-common.sh"
++
++if [ -z "${CMAKE_BIN:-}" ]; then
++  echo "ERROR: cmake not found in ORIGINAL_PATH"
++  exit 1
++fi
++
++NAME="aom"
++SRC_DIR="$SRC/$NAME"
++BUILD_DIR="$BUILD/$NAME"
++LOG_FILE="$LOGS/$NAME-build.log"
++
++banner_start
++kv "Build system" "cmake"
++kv "Source" "$SRC_DIR"
++kv "Build" "$BUILD_DIR"
++kv "Prefix" "$PREFIX"
++kv "Log" "$LOG_FILE"
++
++require_file "$SRC_DIR/CMakeLists.txt" "aom source directory not found"
++mkdir -p "$LOGS"
++rm -rf "$BUILD_DIR"
++mkdir -p "$BUILD_DIR"
++log_build_env "$LOG_FILE"
++
++step "Configure CMake build"
++run_with_heartbeat "configure $NAME" "$LOG_FILE" \
++  "$CMAKE_BIN" -S "$SRC_DIR" -B "$BUILD_DIR" \
++    -DCMAKE_BUILD_TYPE=Release \
++    -DCMAKE_INSTALL_PREFIX="$PREFIX" \
++    -DCMAKE_OSX_ARCHITECTURES=arm64 \
++    -DENABLE_SHARED=OFF \
++    -DENABLE_STATIC=ON \
++    -DENABLE_TESTS=OFF \
++    -DENABLE_EXAMPLES=OFF \
++    -DENABLE_TOOLS=OFF \
++    -DENABLE_DOCS=OFF \
++    -DCONFIG_AV1_ENCODER=1 \
++    -DCONFIG_AV1_DECODER=1 \
++    -DCONFIG_PIC=1
++done_step "configure"
++
++step "Build CMake target"
++run_with_heartbeat "build $NAME" "$LOG_FILE" \
++  "$CMAKE_BIN" --build "$BUILD_DIR" --parallel "$NCPU"
++done_step "build"
++
++step "Install CMake target"
++run_with_heartbeat "install $NAME" "$LOG_FILE" \
++  "$CMAKE_BIN" --install "$BUILD_DIR"
++done_step "install"
++
++require_file "$PREFIX/lib/libaom.a" "static library not found"
++require_file "$PREFIX/lib/pkgconfig/aom.pc" "pkg-config file not found"
++print_pkg_version aom
++print_pkg_static_libs aom
++begin_final_verify
++print_verified_file "$PREFIX/lib/libaom.a"
++print_verified_file "$PREFIX/lib/pkgconfig/aom.pc"
++banner_end
+diff --git a/scripts/build-ffmpeg-suite.sh b/scripts/build-ffmpeg-suite.sh
+index 545db26..c0a1ce1 100755
+--- a/scripts/build-ffmpeg-suite.sh
++++ b/scripts/build-ffmpeg-suite.sh
+@@ -43,6 +43,7 @@ REQUIRED_PKG_PAIRS=(
+   "zimg:zimg"
+   "libxml2:libxml-2.0"
+   "libzmq:libzmq"
++  "aom:aom"
+ )
+ 
+ fetch_ffmpeg_source() {
+@@ -218,6 +220,7 @@ configure_ffmpeg() {
+       --enable-libass \
+       --enable-libmp3lame \
+       --enable-libxvid \
++      --enable-libaom \
+       --enable-libwebp \
+       --enable-libopenjpeg \
+       --enable-libtheora \
+diff --git a/scripts/deps-list.sh b/scripts/deps-list.sh
+index 07ddeb8..e3a6684 100644
+--- a/scripts/deps-list.sh
++++ b/scripts/deps-list.sh
+@@ -40,6 +40,7 @@ DEPS_LIST=(
+   "x264|https://code.videolan.org/videolan/x264.git|stable"
+   "x265|https://bitbucket.org/multicoreware/x265_git.git|4.1"
+   "zimg|https://github.com/sekrit-twc/zimg.git|release-3.0.6"
++  "aom|https://aomedia.googlesource.com/aom|10aece4157eb79315da205f39e19bf6ab3ee30d0"
+ )
+ 
+ # ==================================================
+@@ -110,6 +111,7 @@ DEPS_ORDER_AUDIO=(
+ #
+ # libtheora depends on libogg, so AUDIO must run before VIDEO.
+ DEPS_ORDER_VIDEO=(
++  aom
+   dav1d
+   x264
+   x265

@@ -136,6 +136,19 @@ def main() -> int:
             else:
                 raise SystemExit(f"no immutable pin for {name}")
 
+        correspondence = platform.get("source_correspondence")
+        if correspondence:
+            fetch_git(
+                "btbn-build-scripts",
+                correspondence["build_repo"],
+                correspondence["build_revision"],
+                None,
+                sources,
+            )
+            references = Path(correspondence["references"])
+            if references.is_file():
+                shutil.copy2(references, sources / "BTBN-SOURCE-REFERENCES.json")
+
         for patch in platform.get("fork", {}).get("patches", []):
             patch_path = Path(patch)
             if not patch_path.is_file():

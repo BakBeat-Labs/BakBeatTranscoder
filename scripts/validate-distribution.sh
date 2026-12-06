@@ -71,10 +71,13 @@ PY
     -c:v libx265 -preset ultrafast -x265-params log-level=error -pix_fmt yuv420p "$WORK/x265.mp4"
 "$DIST/ffmpeg" -v error -y -f lavfi -i "testsrc=size=64x64:rate=1" -frames:v 1 \
     -c:v libxvid -q:v 5 "$WORK/xvid.avi"
+"$DIST/ffmpeg" -v error -y -f lavfi -i "testsrc=size=64x64:rate=1" -frames:v 1 \
+    -c:v libaom-av1 -cpu-used 8 -crf 40 -f ivf "$WORK/av1.ivf"
 [[ "$("$DIST/ffprobe" -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 "$WORK/x264.mp4")" == "h264" ]]
 [[ "$("$DIST/ffprobe" -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 "$WORK/x265.mp4")" == "hevc" ]]
 [[ "$("$DIST/ffprobe" -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 "$WORK/xvid.avi")" == "mpeg4" ]]
-echo "x264/x265/xvid functional encode: ok"
+[[ "$("$DIST/ffprobe" -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 "$WORK/av1.ivf")" == "av1" ]]
+echo "x264/x265/xvid/AV1 functional encode: ok"
 
 "$DIST/bbt" check --json > "$WORK/check.json"
 python3 - "$DIST" "$WORK/check.json" <<'PY'

@@ -67,10 +67,14 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "libx265 functional encode failed" }
     & (Join-Path $Dist "ffmpeg.exe") -v error -y -f lavfi -i "testsrc=size=64x64:rate=1" -frames:v 1 -c:v libxvid -q:v 5 $xvid
     if ($LASTEXITCODE -ne 0) { throw "libxvid functional encode failed" }
+    $av1 = Join-Path $Work "av1.ivf"
+    & (Join-Path $Dist "ffmpeg.exe") -v error -y -f lavfi -i "testsrc=size=64x64:rate=1" -frames:v 1 -c:v libaom-av1 -cpu-used 8 -crf 40 -f ivf $av1
+    if ($LASTEXITCODE -ne 0) { throw "libaom-av1 functional encode failed" }
     if ((( & (Join-Path $Dist "ffprobe.exe") -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 $x264) | Out-String).Trim() -ne "h264") { throw "x264 output codec mismatch" }
     if ((( & (Join-Path $Dist "ffprobe.exe") -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 $x265) | Out-String).Trim() -ne "hevc") { throw "x265 output codec mismatch" }
     if ((( & (Join-Path $Dist "ffprobe.exe") -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 $xvid) | Out-String).Trim() -ne "mpeg4") { throw "xvid output codec mismatch" }
-    Write-Host "x264/x265/xvid functional encode: ok"
+    if ((( & (Join-Path $Dist "ffprobe.exe") -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 $av1) | Out-String).Trim() -ne "av1") { throw "AV1 output codec mismatch" }
+    Write-Host "x264/x265/xvid/AV1 functional encode: ok"
 
     $checkPath = Join-Path $Work "check.json"
     & (Join-Path $Dist "bbt.exe") check --json | Out-File -Encoding utf8 $checkPath

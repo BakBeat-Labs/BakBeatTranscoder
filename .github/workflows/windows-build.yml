@@ -99,6 +99,20 @@ jobs:
       # packaging. The strict suite uses dist\ffmpeg.exe, dist\ffprobe.exe,
       # and dist\atracdenc.exe for fixtures and BBT subprocesses.
 
+      - name: Verify atracdenc relinkability and package relink kit
+        shell: pwsh
+        run: |
+          $bin = Get-ChildItem atracdenc-build -Recurse -Filter atracdenc.exe |
+            Where-Object { $_.FullName -notmatch "\\CMakeFiles\\" } |
+            Select-Object -First 1
+          if (-not $bin) { throw "atracdenc.exe not found for relink test" }
+          Remove-Item $bin.FullName
+          cmake --build atracdenc-build --config Release --target atracdenc
+          if (-not (Test-Path $bin.FullName)) { throw "atracdenc relink did not recreate the executable" }
+          New-Item -ItemType Directory -Force dist\relink | Out-Null
+          Compress-Archive -Path atracdenc-build,libsndfile-install -DestinationPath dist\relink\atracdenc-relink-kit.zip -Force
+          "atracdenc LGPL-2.1 relink kit`n`nObject files, static libsndfile, CMake link metadata, and build configuration are included.`nRe-run the recorded CMake target after replacing libsndfile to relink atracdenc.`n" | Set-Content dist\relink\RELINK.md
+
       - name: Validate locked toolchain
         shell: pwsh
         run: |
