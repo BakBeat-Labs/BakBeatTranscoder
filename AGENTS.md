@@ -53,3 +53,22 @@ application's `bbt` by accident.
 - Do not modify BakBeat or access connected hardware from this repository.
 
 See `docs/testing/toolchain.md` for the full workflow and evidence contract.
+
+## Toolchain licensing and distribution gates
+
+- `toolchain/toolchain.lock.json` is authoritative. Do not add a mutable branch,
+  unverified archive, or unpinned package-manager input.
+- External tools are separate executables; do not link FFmpeg/Libav, x264, x265,
+  or Xvid into `bbt` or the applications.
+- A release is blocked unless `scripts/toolchain/verify_toolchain.py` passes
+  against the staged binaries, including license output, configure flags,
+  encoders, decoders, architecture, and linkage.
+- A release is blocked unless compliance materials and a corresponding-source
+  archive are generated from the same lock manifest.
+- `THIRD-PARTY-LICENSES` must be generated from actual locked components. It
+  must not claim LGPL for a GPL build or omit statically linked dependencies.
+- Windows must not fall back to an LGPL FFmpeg when the advertised codec set
+  requires GPL-only encoders.
+- A failed compliance gate cannot be bypassed to obtain a successful build.
+- Known release-blocking findings cannot be marked N/A or deferred without an
+  explicit owner decision recorded in the remediation record.

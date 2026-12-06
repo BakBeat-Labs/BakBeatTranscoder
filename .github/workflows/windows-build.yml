@@ -36,44 +36,50 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item target\release\bbt.exe dist\bbt.exe
 
-      - name: Bundle FFmpeg and ffprobe
+      - name: Bundle pinned GPL FFmpeg and ffprobe
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          $headers = @{
-            Authorization = "Bearer $env:GH_TOKEN"
-            "User-Agent" = "BakBeatTranscoder"
+          $url = "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-06-12-40/ffmpeg-n8.1.4-4-g49be4137df-win64-gpl-8.1.zip"
+          $expected = "8e01578448bbc41105c7d5f1d7310c1c20675cf44f84fee56522b56c8c76d34e"
+          Write-Host "Downloading: $url"
+          Invoke-WebRequest -Uri $url -OutFile ffmpeg-windows.zip
+          $actual = (Get-FileHash -Algorithm SHA256 ffmpeg-windows.zip).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) {
+            throw "FFmpeg archive checksum mismatch: expected $expected, got $actual"
           }
-          $releases = Invoke-RestMethod `
-            -Headers $headers `
-            -Uri "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases"
-          $asset = $releases[0].assets |
-            Where-Object { $_.name -match "win64-lgpl\.zip$" } |
-            Select-Object -First 1
-          if (-not $asset) {
-            throw "No win64 LGPL static zip asset found in latest BtbN release"
-          }
-          Write-Host "Downloading: $($asset.browser_download_url)"
-          Invoke-WebRequest -Headers $headers -Uri $asset.browser_download_url -OutFile ffmpeg-windows.zip
           Expand-Archive ffmpeg-windows.zip -DestinationPath ffmpeg-windows
           $ffmpegRoot = Get-ChildItem ffmpeg-windows -Directory | Select-Object -First 1
           Copy-Item "$($ffmpegRoot.FullName)\bin\ffmpeg.exe" dist\ffmpeg.exe
           Copy-Item "$($ffmpegRoot.FullName)\bin\ffprobe.exe" dist\ffprobe.exe
 
-      - name: Install libsndfile
+      - name: Build pinned libsndfile
         shell: pwsh
         run: |
-          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install libsndfile:x64-windows-static
+          git clone --quiet --depth 1 --branch 1.2.2 https://github.com/libsndfile/libsndfile.git libsndfile-src
+          $rev = git -C libsndfile-src rev-parse HEAD
+          if ($rev -ne "72f6af15e8f85157bd622ed45b979025828b7001") {
+            throw "libsndfile revision mismatch: $rev"
+          }
+          $prefix = Join-Path $env:GITHUB_WORKSPACE "libsndfile-install"
+          cmake -S libsndfile-src -B libsndfile-build `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DBUILD_SHARED_LIBS=OFF `
+            -DENABLE_EXTERNAL_LIBS=OFF `
+            -DCMAKE_INSTALL_PREFIX="$prefix"
+          cmake --build libsndfile-build --config Release
+          cmake --install libsndfile-build --config Release
 
-      - name: Build atracdenc
+      - name: Build pinned atracdenc
         shell: pwsh
         run: |
-          git clone --depth 1 --recurse-submodules https://github.com/dcherednik/atracdenc.git atracdenc-src
+          git clone --quiet --depth 1 --branch 0.2.3 --recurse-submodules https://github.com/dcherednik/atracdenc.git atracdenc-src
+          $rev = git -C atracdenc-src rev-parse HEAD
+          if ($rev -ne "ec98d6e3fa68565ffd524b869ee7d7918b7d52e7") {
+            throw "atracdenc revision mismatch: $rev"
+          }
           cmake -S atracdenc-src -B atracdenc-build `
             -DCMAKE_BUILD_TYPE=Release `
-            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT\scripts\buildsystems\vcpkg.cmake" `
-            -DVCPKG_TARGET_TRIPLET=x64-windows-static
+            -DCMAKE_PREFIX_PATH="$env:GITHUB_WORKSPACE\libsndfile-install"
           cmake --build atracdenc-build --config Release
           $bin = Get-ChildItem atracdenc-build -Recurse -Filter atracdenc.exe |
             Where-Object { $_.FullName -notmatch "\\CMakeFiles\\" } |
@@ -87,6 +93,17 @@ jobs:
       # Validate after all Windows companion binaries are staged and before
       # packaging. The strict suite uses dist\ffmpeg.exe, dist\ffprobe.exe,
       # and dist\atracdenc.exe for fixtures and BBT subprocesses.
+
+      - name: Validate locked toolchain
+        shell: pwsh
+        run: |
+          python scripts/toolchain/verify_toolchain.py `
+            --manifest toolchain/toolchain.lock.json `
+            --platform windows-x86_64 `
+            --ffmpeg dist/ffmpeg.exe `
+            --ffprobe dist/ffprobe.exe `
+            --atracdenc dist/atracdenc.exe `
+            --json-out dist/toolchain-verification.json
 
       - name: Strict distribution validation
         shell: pwsh
@@ -127,11 +144,15 @@ jobs:
             -WorkDirectory "$env:GITHUB_WORKSPACE\build-netmd-libwdi" `
             -WdkDirectory "$env:RUNNER_TEMP\wdf-redist\Windows Kits\8.0"
 
-      - name: Bundle license files
+      - name: Generate compliance materials
         shell: pwsh
         run: |
           Copy-Item LICENSE dist\LICENSE
-          Copy-Item THIRD-PARTY-LICENSES dist\THIRD-PARTY-LICENSES
+          python scripts/toolchain/generate_compliance.py `
+            --manifest toolchain/toolchain.lock.json `
+            --platform windows-x86_64 `
+            --output dist `
+            --bin-dir dist
 
       - name: Package unsigned archive
         shell: pwsh
@@ -139,9 +160,19 @@ jobs:
           Get-ChildItem dist | Format-Table Name, Length
           Compress-Archive -Path dist\* -DestinationPath bbt-windows-x86_64-unsigned.zip -Force
 
+      - name: Generate corresponding source
+        shell: pwsh
+        run: |
+          python scripts/toolchain/fetch_sources.py `
+            --manifest toolchain/toolchain.lock.json `
+            --platform windows-x86_64 `
+            --output source-dist
+
       - name: Upload unsigned Windows artifact
         uses: actions/upload-artifact@v4
         with:
           name: windows-x86_64-unsigned
-          path: bbt-windows-x86_64-unsigned.zip
+          path: |
+            bbt-windows-x86_64-unsigned.zip
+            source-dist/*.tar.gz
           retention-days: 7

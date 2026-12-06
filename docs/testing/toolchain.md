@@ -181,3 +181,50 @@ The smoke check clears BBT environment overrides and validates:
 This is a small smoke check, not a second comprehensive test suite. It uses the
 release-built staged `bbt`; Cargo integration tests use the source-built test
 executable. The two are related but not claimed to be byte-identical.
+
+## Locked toolchain and compliance gates
+
+`toolchain/toolchain.lock.json` is the authoritative dependency lock. It pins
+every FFmpeg dependency, atracdenc, libsndfile, and the NetMD helper to an
+immutable commit or checksum-verified archive. The full distribution profile is
+GPL-3.0-or-later FFmpeg with `--enable-gpl`, `--enable-version3`,
+`--enable-libx264`, `--enable-libx265`, and `--enable-libxvid`, without
+`--enable-nonfree`.
+
+The workflows run these gates before the strict test suite:
+
+```bash
+python3 scripts/toolchain/verify_toolchain.py \
+  --manifest toolchain/toolchain.lock.json \
+  --platform macos-arm64 \
+  --ffmpeg dist/ffmpeg \
+  --ffprobe dist/ffprobe \
+  --atracdenc dist/atracdenc
+```
+
+The gate fails on mutable source pins, missing or forbidden configure flags,
+wrong license output, missing encoders or decoders, forbidden dynamic Libav
+linkage, and, when supplied, binary hash mismatches.
+
+Compliance materials are generated from the same lock manifest:
+
+```bash
+python3 scripts/toolchain/generate_compliance.py \
+  --manifest toolchain/toolchain.lock.json \
+  --platform macos-arm64 \
+  --output dist \
+  --bin-dir dist
+```
+
+Corresponding source is generated from the same pins:
+
+```bash
+python3 scripts/toolchain/fetch_sources.py \
+  --manifest toolchain/toolchain.lock.json \
+  --platform macos-arm64 \
+  --output dist-source
+```
+
+The full-platform release attaches the corresponding-source archive as a
+separate asset. A successful `cargo build` or a passing test suite without these
+gates is not distribution validation.

@@ -126,9 +126,13 @@ jobs:
           # libxvid, which the GPX MT861B target requires.
           brew install cmake meson ninja autoconf automake libtool pkg-config
 
-          git clone --depth 1 --branch add-libxvid \
+          FFMPEG_FORK_COMMIT="36624bd13388e1809e1e9728fbe6c22dc319e207"
+          git clone --quiet --depth 1 --branch add-libxvid \
             https://github.com/BakBeat-Labs/FFmpeg-arm-silicon.git \
             ffmpeg-arm-silicon
+          test "$(git -C ffmpeg-arm-silicon rev-parse HEAD)" = "$FFMPEG_FORK_COMMIT"
+          git -C ffmpeg-arm-silicon apply \
+            "$GITHUB_WORKSPACE/patches/ffmpeg-arm-silicon-enable-libx265.patch"
           VERIFY_CALLS=$(grep -RIl "verify-static-suite" ffmpeg-arm-silicon/scripts)
           test -n "$VERIFY_CALLS"
           perl -0pi -e 's@(\n[^\n]*verify-static-suite[^\n]*\n)@\nBBT_SCRIPT_DIR="\$(cd "\$(dirname "\${BASH_SOURCE[0]}")" && pwd)"\necho "[bbt] deleting Xvid shared libraries before static verification" >&2\nfind "\$BBT_SCRIPT_DIR/../local-static" -name "libxvidcore*.dylib" -print -delete\n$1@' $VERIFY_CALLS
@@ -167,6 +171,7 @@ jobs:
           lipo -archs dist/ffmpeg | grep -qw arm64
           lipo -archs dist/ffprobe | grep -qw arm64
           dist/ffmpeg -hide_banner -encoders | grep -qw libxvid
+          dist/ffmpeg -hide_banner -encoders | grep -qw libx265
           ! otool -L dist/ffmpeg | grep -q libxvidcore
 
       - name: Bundle FFmpeg (Linux)
@@ -174,18 +179,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # johnvansickle.com is unreliable from CI — use BtbN Linux LGPL builds.
-          ASSET_URL=$(curl -fSL \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases" \
-            | jq -r '.[0].assets[] | select(.name | test("linux64.*lgpl.*\\.tar\\.xz")) | .browser_download_url' \
-            | head -1)
-          if [ -z "$ASSET_URL" ] || [ "$ASSET_URL" = "null" ]; then
-            echo "No linux64 lgpl tar.xz asset found in latest BtbN release"
-            exit 1
-          fi
-          echo "Downloading: $ASSET_URL"
-          curl -fSL "$ASSET_URL" -o ffmpeg-linux.tar.xz
+          # Pinned BtbN 8.1 full/GPL build. The LGPL variant omits x264/x265/xvid;
+          # the full profile preserves the product's advertised codecs.
+          FFMPEG_URL="https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-06-12-40/ffmpeg-n8.1.4-4-g49be4137df-linux64-gpl-8.1.tar.xz"
+          FFMPEG_SHA256="8b309a5a7024eb1b5e34d2fed70a329f5194b50cdfbcd5b26ddff9f879a78089"
+          curl -fSL "$FFMPEG_URL" -o ffmpeg-linux.tar.xz
+          echo "$FFMPEG_SHA256  ffmpeg-linux.tar.xz" | sha256sum -c -
           tar -xJf ffmpeg-linux.tar.xz
           cp ffmpeg-*/bin/ffmpeg dist/ffmpeg
           cp ffmpeg-*/bin/ffprobe dist/ffprobe
@@ -203,7 +202,8 @@ jobs:
           # CMAKE_PREFIX_PATH lets cmake find it automatically.
           SNDFILE_PREFIX=$(pwd)/libsndfile-install
 
-          git clone --depth 1 https://github.com/libsndfile/libsndfile.git libsndfile-src
+          git clone --quiet --depth 1 --branch 1.2.2 https://github.com/libsndfile/libsndfile.git libsndfile-src
+          test "$(git -C libsndfile-src rev-parse HEAD)" = "72f6af15e8f85157bd622ed45b979025828b7001"
           cmake -S libsndfile-src -B libsndfile-build \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
@@ -214,7 +214,8 @@ jobs:
           cmake --build libsndfile-build
           cmake --install libsndfile-build
 
-          git clone --depth 1 --recurse-submodules https://github.com/dcherednik/atracdenc.git atracdenc-src
+          git clone --quiet --depth 1 --branch 0.2.3 --recurse-submodules https://github.com/dcherednik/atracdenc.git atracdenc-src
+          test "$(git -C atracdenc-src rev-parse HEAD)" = "ec98d6e3fa68565ffd524b869ee7d7918b7d52e7"
           cmake -S atracdenc-src -B atracdenc-build \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_OSX_ARCHITECTURES="arm64" \
@@ -233,7 +234,8 @@ jobs:
         if: matrix.platform == 'linux-x86_64'
         run: |
           sudo apt-get install -y cmake build-essential libsndfile1-dev
-          git clone --depth 1 --recurse-submodules https://github.com/dcherednik/atracdenc.git atracdenc-src
+          git clone --quiet --depth 1 --branch 0.2.3 --recurse-submodules https://github.com/dcherednik/atracdenc.git atracdenc-src
+          test "$(git -C atracdenc-src rev-parse HEAD)" = "ec98d6e3fa68565ffd524b869ee7d7918b7d52e7"
           cmake -S atracdenc-src -B atracdenc-build -DCMAKE_BUILD_TYPE=Release
           cmake --build atracdenc-build --config Release
           BIN=$(find atracdenc-build -name "atracdenc" -not -name "*.cmake" -type f | head -1)
@@ -244,6 +246,16 @@ jobs:
       # Validate before signing/notarization and before packaging/publication.
       # The strict suite and packaged smoke both use the staged dist companion
       # binaries; the packaged smoke uses the actual release-built dist/bbt.
+
+      - name: Validate locked toolchain
+        run: |
+          python3 scripts/toolchain/verify_toolchain.py \
+            --manifest toolchain/toolchain.lock.json \
+            --platform "${{ matrix.platform }}" \
+            --ffmpeg dist/ffmpeg \
+            --ffprobe dist/ffprobe \
+            --atracdenc dist/atracdenc \
+            --json-out dist/toolchain-verification.json
 
       - name: Strict distribution validation
         env:
@@ -331,10 +343,14 @@ jobs:
 
       # ── Bundle license files ───────────────────────────────────────────────
 
-      - name: Bundle license files
+      - name: Generate compliance materials
         run: |
           cp LICENSE dist/LICENSE
-          cp THIRD-PARTY-LICENSES dist/THIRD-PARTY-LICENSES
+          python3 scripts/toolchain/generate_compliance.py \
+            --manifest toolchain/toolchain.lock.json \
+            --platform "${{ matrix.platform }}" \
+            --output dist \
+            --bin-dir dist
 
       # ── Package ────────────────────────────────────────────────────────────
 
@@ -382,6 +398,20 @@ jobs:
           path: ${{ matrix.archive }}
           retention-days: 7
 
+      - name: Generate corresponding source
+        run: |
+          python3 scripts/toolchain/fetch_sources.py \
+            --manifest toolchain/toolchain.lock.json \
+            --platform "${{ matrix.platform }}" \
+            --output source-dist
+
+      - name: Upload corresponding source
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}-source
+          path: source-dist/*.tar.gz
+          retention-days: 7
+
       - name: Upload GPG signature (Linux)
         if: env.SIGN_CODE == 'true' && matrix.platform == 'linux-x86_64'
         uses: actions/upload-artifact@v4
@@ -416,7 +446,9 @@ jobs:
           generate_release_notes: true
           files: |
             macos-arm64/bbt-macos-arm64.tar.gz
+            macos-arm64-source/bbt-toolchain-full-gpl-macos-arm64-SOURCE.tar.gz
             linux-x86_64/bbt-linux-x86_64.tar.gz
+            linux-x86_64-source/bbt-toolchain-full-gpl-linux-x86_64-SOURCE.tar.gz
             linux-x86_64-signature/bbt-linux-x86_64.tar.gz.asc
           body: |
             ## BakBeat Transcoder ${{ needs.prepare.outputs.tag }}
@@ -444,8 +476,11 @@ jobs:
 
             See the [README](https://github.com/${{ github.repository }}#readme) for the public key.
 
-            ### Bundled tools
-            - FFmpeg (LGPL — audio/video encoding)
-            - atracdenc (LGPL — MiniDisc ATRAC encoding)
+            ### Bundled tools and corresponding source
+            - FFmpeg / ffprobe: GPL-3.0-or-later (full profile; x264/x265/xvid enabled)
+            - atracdenc: LGPL-2.1 (statically links libsndfile LGPL-2.1-or-later)
 
-            These are bundled for convenience. See [license notes](https://github.com/${{ github.repository }}#license) for details.
+            The corresponding-source archive for each platform is attached to this
+            release. It contains the exact pinned sources, patches, configure lines,
+            build scripts, and license texts. See `THIRD-PARTY-LICENSES` and
+            `SOURCE-OFFER.md` inside each archive.

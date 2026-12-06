@@ -1,0 +1,43 @@
+# 2026-12 Toolchain Licensing and Distribution Remediation
+
+Status: implementation in progress. This is the consolidated incident record.
+No legal conclusion is asserted here.
+
+## Authoritative policy
+
+The full toolchain profile is `full-gpl`: FFmpeg/ffprobe are GPL-3.0-or-later,
+built with `--enable-gpl`, `--enable-version3`, `--enable-libx264`,
+`--enable-libx265`, and `--enable-libxvid`, without `--enable-nonfree`.
+FFmpeg is a separate executable. The applications do not link FFmpeg/Libav.
+
+## Findings and corrective actions
+
+| Finding | Affected products/releases | Requirement | Corrective action | Verification | Status |
+|---|---|---|---|---|---|
+| macOS/BBT FFmpeg was GPL but notices said LGPL | BBT v1.1.0, v1.2.5, v1.3.1; BakBeatMac v1.0.0-v1.14.0; SyncMac | Accurate license/notice/source | Generated notices from locked manifest; added GPL text and source offer; pinned source inputs | `verify_toolchain.py` checks `ffmpeg -L`; generated `THIRD-PARTY-LICENSES` | Implemented |
+| macOS FFmpeg lacked libx265 | BBT/macOS, BakBeatMac, SyncMac | Preserve HEVC | Added BBT-owned patch enabling `--enable-libx265`; manifest requires it | Full macOS test build required | Implemented in workflow; build pending |
+| Windows FFmpeg disabled x264/x265/xvid | BBT Windows, SyncWin | Preserve H.264/HEVC/Xvid | Replaced latest LGPL download with pinned BtbN 8.1 GPL archive + SHA-256 | Windows workflow gate + build required | Implemented in workflow; build pending |
+| BBT advertised static codec capabilities | All BBT callers | Runtime-accurate capabilities | FFmpeg adapter now parses `-encoders`; all codec availability checks use actual encoder names | `cargo test --locked --bins` (92 passed) | Implemented |
+| atracdenc/libsndfile unpinned and mislicensed | macOS/Windows/BBT/Sync | Exact source and LGPL obligations | Pinned atracdenc 0.2.3 and libsndfile 1.2.2; manifest records LGPL-2.1; source bundle includes both | Manifest validation; build pending | Implemented in workflow; build pending |
+| Downstream apps carried unverified binaries | BakBeatMac, SyncMac, SyncWin | Hash/capability/compliance checks | Central manifest and downstream verification requirements added | Downstream integration pending | In progress |
+| Historical releases lack corresponding source | v1.1.0/v1.2.5/v1.3.1; BakBeat tags; Sync current | Historical source/notices/cure | Historical inventory and source recovery documented; release withdrawal not authorized | See historical section | Owner decision required |
+| Store channels may conflict with GPL/full profile | Mac App Store, Microsoft Store | Channel-specific terms | Direct full-GPL profile implemented; store profile/terms unresolved | Owner/legal decision required | Blocked on owner decision |
+
+## Historical binary inventory
+
+- BBT v1.1.0 macOS ffmpeg: SHA-256 `b9dcd1b100aef6ae34db03aa9753a96abeb99ea4c74bd8833f842c4b98456eed`, GPL3 flags, x86_64 evermeet source.
+- BBT v1.2.5 macOS ffmpeg: SHA-256 `e783f0dc0e08aa5319988eb8450100d53ae6c291605e9346371e9ed5f0ff6529`, FFmpeg 8.1 GPL3, no libxvid.
+- BBT v1.3.1 macOS ffmpeg: SHA-256 `0e21e3874e54f398294666a4c715c550e88e26caac4b4494f5dbf699218a583e`, FFmpeg 8.1 GPL3 with libxvid.
+- BakBeatMac v1.0.0/v1.7.5: old ffmpeg `e783...`; atracdenc `c61c85...`.
+- BakBeatMac v1.10.1-v1.14.0 and current: ffmpeg `0e21...`; atracdenc `325665...`.
+- SyncMac current: same `0e21...` / `325665...`.
+- SyncWin current: ffmpeg `deccc5939b2238679dc46efa9fafb9ca897e0752c7968dfc0a0029b4a0cfc29d`, FFmpeg N-129461-ga2c031c450-20261202 LGPL3 with x264/x265/xvid disabled; atracdenc `ff276d...`.
+
+Exact historical dependency commits for old prebuilt binaries and atracdenc/libsndfile builds are not proven by BBT records. Do not describe date-based candidates as verified provenance.
+
+## Owner decisions still required
+
+1. Whether to approve the full GPL profile for Mac App Store and Microsoft Store submissions, or authorize a separate reduced store profile.
+2. Whether to publish corrective releases, notices, or source offers for historical distributions.
+3. Whether to withdraw or replace historical assets (not done without approval).
+4. Legal review of store terms, EULAs, and corresponding-source language where the technical record is complete but the terms are not dispositive.
