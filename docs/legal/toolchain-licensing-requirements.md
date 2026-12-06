@@ -54,13 +54,15 @@ including x264 and Xvid.
   build scripts must be available for the distributed binary. A generic
   upstream link is not a complete corresponding-source package.
 
-### Owner decision
+### Distribution decision
 
-- Whether the full GPL profile may ship through the Mac App Store and Microsoft
-  Store, or whether those channels require a separately approved profile.
-- Whether a historical release cure/notice/source publication is required, and
-  whether any historical asset should be withdrawn. No withdrawal has been
-  performed.
+The full GPL profile is used for direct macOS Developer ID distribution and for
+direct Windows/Linux distribution. The Mac App Store is not a distribution
+channel for BakBeatMac or BakBeatSyncMac. Microsoft Store compatibility is
+retained and analyzed in `docs/legal/store-distribution-analysis.md`.
+
+- Historical cure/notice/source publication remains a remediation step; no
+  historical asset has been withdrawn.
 
 ## 2. LGPL-2.1 atracdenc and libsndfile
 
@@ -89,10 +91,11 @@ atracdenc source and a separately built libsndfile.
 - The previous notice said atracdenc was LGPL-3.0. The upstream LICENSE is
   LGPL-2.1. The notice has been corrected to the actual upstream text.
 
-### Owner decision
+### Distribution note
 
-- Whether the current static-link relinking package is sufficient for each
-  distribution channel, including sealed app-store bundles.
+- The relinking package must accompany direct macOS/Windows/Linux distributions
+  and any Microsoft Store package. The Mac App Store is not a distribution
+  channel.
 
 ## 3. MPL-2.0 bbt
 

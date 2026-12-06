@@ -21,7 +21,7 @@ FFmpeg is a separate executable. The applications do not link FFmpeg/Libav.
 | atracdenc/libsndfile unpinned and mislicensed | macOS/Windows/BBT/Sync | Exact source and LGPL obligations | Pinned atracdenc 0.2.3+cb170709 and libsndfile 1.2.2; manifest records LGPL-2.1; source bundle includes both | Linux run 47689514196 and Windows run 47692003717 passed | Implemented; verified |
 | Downstream apps carried unverified binaries | BakBeatMac, SyncMac, SyncWin | Hash/capability/compliance checks | Central manifest and downstream verification requirements added | Downstream integration pending | In progress |
 | Historical releases lack corresponding source | v1.1.0/v1.2.5/v1.3.1; BakBeat tags; Sync current | Historical source/notices/cure | Historical inventory and source recovery documented; release withdrawal not authorized | See historical section | Owner decision required |
-| Store channels may conflict with GPL/full profile | Mac App Store, Microsoft Store | Channel-specific terms | Direct full-GPL profile implemented; Apple-specific conflict and Microsoft viability analyzed | `docs/legal/store-distribution-analysis.md`; Mac Store requires separate non-GPL profile | Business decision on store profile |
+| Store-channel licensing scope | Microsoft Store retained; Mac App Store excluded by established product decision | Channel-specific terms | Full GPL profile retained for direct macOS, Windows, and Linux; Microsoft Store compatibility retained | `docs/legal/store-distribution-analysis.md`; Mac apps use Developer ID direct distribution | Scope corrected; Microsoft Store validation remains |
 
 ## Historical binary inventory
 
@@ -37,10 +37,9 @@ Exact historical dependency commits for old prebuilt binaries and atracdenc/libs
 
 ## Owner decisions still required
 
-1. Whether to approve the full GPL profile for Mac App Store and Microsoft Store submissions, or authorize a separate reduced store profile.
-2. Whether to publish corrective releases, notices, or source offers for historical distributions.
-3. Whether to withdraw or replace historical assets (not done without approval).
-4. Business approval for which store channel uses which profile; no attorney sign-off is a release prerequisite. Objective license/store analysis is in `docs/legal/store-distribution-analysis.md`.
+1. Whether to publish corrective releases, notices, or source offers for historical distributions.
+2. Whether to withdraw or replace historical assets (not done without approval).
+3. No attorney sign-off is a release prerequisite. Objective license/store analysis is in `docs/legal/store-distribution-analysis.md`.
 
 ## Build evidence
 
@@ -74,8 +73,10 @@ Exact historical dependency commits for old prebuilt binaries and atracdenc/libs
 
 ## Remaining execution gaps
 
-- Final BakBeatMac DMG, BakBeatSyncMac app bundle, and BakBeatSyncWin MSIX/publish artifact were not built in this environment. Their packaging/signing paths now call the verification gate, but final artifact inspection still needs to run in the respective macOS/Windows build environments.
-- Store-channel approval remains an owner decision; the full-GPL profile is implemented for direct distributions.
+- Final Developer ID signing/notarization requires the Developer ID certificate and repository signing secrets, which are not present in this environment.
+- Final BakBeatSyncWin MSIX/publish artifact requires a Windows/Swift build host.
+- Permanent corresponding-source hosting and historical publication require release publication approval.
+- Mac App Store is not a distribution channel and is not an outstanding blocker.
 
 ## AV1 capability
 

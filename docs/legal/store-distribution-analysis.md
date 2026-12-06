@@ -6,39 +6,19 @@ specific conflicts and technical alternatives. It is not a substitute for a
 legal opinion, but it is not a requirement for an attorney to approve a direct
 distribution.
 
-## Apple Mac App Store
+## Apple Mac App Store — not a distribution channel
 
-Relevant Apple terms (App Review Guidelines 2.4.5):
+Established product decision: neither BakBeatMac nor BakBeatSyncMac is
+distributed through the Mac App Store. Apple sandbox restrictions make that
+channel unsuitable. Both macOS applications use direct Developer ID-signed and
+notarized distribution.
 
-- 2.4.5(i): the app must be appropriately sandboxed.
-- 2.4.5(ii): it must be packaged through Xcode, be self-contained, single-app
-  installation bundle, and must not install code or resources in shared
-  locations.
-- 2.4.5(iv): the app may not download or install standalone apps, kexts,
-  additional code, or resources to add functionality or significantly change
-  the app after review.
+Consequently there is no Mac App Store profile, no separate LGPL/native macOS
+toolchain, and no Mac App Store license decision in this incident. The full GPL
+standalone executable toolchain remains in use for direct macOS distribution.
 
-Relevant GPLv3 terms:
-
-- Section 6: object-code conveyance requires corresponding source and, for a
-  User Product, Installation Information.
-- Section 10: recipients may not be prohibited from exercising GPL rights.
-- GNU GPL FAQ on DRM: GPLv3 permits DRM, but section 3 means the DRM is not an
-  effective technological protection measure against distribution of modified
-  covered software.
-
-**Specific conflict:** the full GPL FFmpeg is a separate executable inside the
-submitted app. Apple's DRM/signing/EULA wrapper can restrict replacement or
-modification of that executable, which is in tension with GPLv3 section 10 and
-the source/installation rights. The self-contained/no-download rule also
-prevents solving this by downloading FFmpeg after installation.
-
-**Technically viable solution:** the Mac App Store profile must not rely on a
-GPL FFmpeg executable. Use an LGPL/non-GPL FFmpeg profile with native
-frameworks or permissively licensed encoders, and runtime capability detection
-that truthfully reports what is available. The existing direct Developer ID
-distribution keeps the full GPL profile. This preserves the store channel and
-the direct channel without changing the application license.
+Historical App Store feasibility analysis remains in the BakBeatMac repository
+as background only; it is not a current distribution requirement.
 
 ## Microsoft Store
 
@@ -60,8 +40,8 @@ found in the reviewed terms.
 
 ## Implementation status
 
-- Direct macOS/Windows/Linux: full GPL profile implemented and validated.
-- Mac App Store: a separate non-GPL store profile is required; the full profile
-  is not submitted to that channel.
-- Microsoft Store: full profile is technically viable; final MSIX inspection
-  remains an environment/build step, not a policy decision.
+- Direct macOS: full GPL profile, Developer ID signing and notarization.
+- Direct Windows/Linux: full GPL profile.
+- Microsoft Store: full profile is technically viable under the reviewed
+  policies; Store package validation remains required.
+- Mac App Store: not a distribution channel. No separate toolchain is planned.
