@@ -231,7 +231,7 @@ jobs:
       # archive is created. The strict suite uses dist/ffmpeg, dist/ffprobe,
       # and dist/atracdenc for both fixtures and BBT subprocesses.
 
-      - name: Verify atracdenc relinkability and package relink kit
+      - name: Verify atracdenc relinkability
         run: |
           ATRA=$(find atracdenc-build -type f -name atracdenc -not -name '*.cmake' | head -1)
           test -n "$ATRA"
@@ -239,9 +239,89 @@ jobs:
           cmake --build atracdenc-build --config Release --target atracdenc
           test -x "$ATRA"
           "$ATRA" -h >/dev/null
+
+      - name: Package atracdenc relink kit (Linux)
+        if: matrix.platform == 'linux-x86_64'
+        run: |
           mkdir -p dist/relink
           tar -czf dist/relink/atracdenc-relink-kit.tar.gz atracdenc-build libsndfile-install
           printf 'atracdenc LGPL-2.1 relink kit\n\nObject files, static libsndfile, CMake link metadata, and build configuration are included.\nRe-run the recorded CMake target after replacing libsndfile to relink atracdenc.\n' > dist/relink/RELINK.md
+
+      - name: Package and validate macOS relink kit (ad-hoc signed)
+        if: matrix.platform == 'macos-arm64'
+        run: |
+          # CI mirror of the release workflow's relink-kit packaging: keep only
+          # the recorded production link inputs, drop compiler probes, test
+          # executables, libsndfile utilities, CMake scratch/log files and the
+          # redundant re-linked binary, and ad-hoc sign the remaining
+          # standalone Mach-O objects so CI validates the same tree shape the
+          # release ships (Developer ID-signed there, ad-hoc here).
+          KIT=dist/relink/kit
+          rm -rf "$KIT"
+          mkdir -p "$KIT"
+          cp -R atracdenc-build libsndfile-install "$KIT"/
+          find "$KIT" -type d -name 'CompilerId*' -prune -exec rm -rf {} +
+          rm -f "$KIT"/atracdenc-build/CMakeFiles/*/CMakeDetermineCompiler*.bin
+          rm -rf "$KIT"/atracdenc-build/CMakeFiles/CMakeTmp* "$KIT"/atracdenc-build/CMakeFiles/CMakeScratch*
+          rm -f "$KIT"/atracdenc-build/CMakeFiles/CMakeOutput.log \
+                "$KIT"/atracdenc-build/CMakeFiles/CMakeError.log \
+                "$KIT"/atracdenc-build/CMakeFiles/CMakeConfigureLog.yaml*
+          rm -f "$KIT"/atracdenc-build/src/atracdenc
+          rm -f "$KIT"/atracdenc-build/src/lib/libgha/dtmf \
+                "$KIT"/atracdenc-build/src/lib/libgha/main \
+                "$KIT"/atracdenc-build/src/lib/libgha/ut
+          rm -rf "$KIT"/atracdenc-build/src/lib/libgha/CMakeFiles/dtmf.dir \
+                "$KIT"/atracdenc-build/src/lib/libgha/CMakeFiles/main.dir \
+                "$KIT"/atracdenc-build/src/lib/libgha/CMakeFiles/ut.dir
+          rm -rf "$KIT"/libsndfile-install/bin "$KIT"/libsndfile-install/share
+
+          for asset in \
+            atracdenc-build/src/CMakeFiles/atracdenc.dir/link.txt \
+            atracdenc-build/src/CMakeFiles/atracdenc.dir/main.cpp.o \
+            atracdenc-build/src/CMakeFiles/atracdenc.dir/help.cpp.o \
+            atracdenc-build/src/libatracdenc_impl.a \
+            atracdenc-build/src/libpcm_io.a \
+            atracdenc-build/src/liboma.a \
+            atracdenc-build/src/libbitstream.a \
+            atracdenc-build/src/libfft_impl.a \
+            atracdenc-build/src/lib/libgha/libgha.a \
+            libsndfile-install/lib/libsndfile.a; do
+            test -f "$KIT/$asset" || { echo "missing relink asset: $asset" >&2; exit 1; }
+          done
+
+          for f in $(find "$KIT" -type f); do
+            if file "$f" | grep -q 'Mach-O' && ! file "$f" | grep -q 'ar archive'; then
+              codesign --force --options runtime --sign - "$f"
+              codesign --verify --strict --verbose=4 "$f" >/dev/null || exit 1
+            fi
+          done
+
+          mkdir -p dist/relink
+          printf 'atracdenc LGPL-2.1 relink kit\n\nObject files, static libsndfile, CMake link metadata, and build configuration are included.\nRe-run the recorded CMake target after replacing libsndfile to relink atracdenc.\n\nMach-O members are code-signed (Developer ID on release; ad-hoc in CI test builds). Compiler probes, test executables, libsndfile utilities, and the re-linked binary copy are not included.\n' > dist/relink/RELINK.md
+
+          tar -czf dist/relink/atracdenc-relink-kit.tar.gz \
+            -C "$KIT" atracdenc-build libsndfile-install
+
+          # Temporary staging directory must not reach the distribution. Remove
+          # it before the validation step changes directory.
+          rm -rf dist/relink/kit
+
+          # Relinkability must hold from the ACTUAL packaged materials: extract
+          # the kit to a fresh path, relocate the recorded build-tree paths, and
+          # execute the recorded link script (the step the CMake target runs)
+          # against the extracted objects, archives, and libsndfile.
+          VERIFY="$RUNNER_TEMP/relink-verify"
+          rm -rf "$VERIFY"
+          mkdir -p "$VERIFY"
+          tar -xzf dist/relink/atracdenc-relink-kit.tar.gz -C "$VERIFY"
+          find "$VERIFY" -type f \( -name 'Makefile*' -o -name '*.make' -o -name '*.cmake' -o -name '*.txt' \) \
+            -print0 | while IFS= read -r -d '' f; do
+              sed -i '' "s|$GITHUB_WORKSPACE|$VERIFY|g" "$f"
+            done
+          cd "$VERIFY/atracdenc-build/src"
+          cmake -E cmake_link_script CMakeFiles/atracdenc.dir/link.txt --verbose=0
+          test -x atracdenc
+          ./atracdenc -h >/dev/null
 
       - name: Validate locked toolchain
         run: |
