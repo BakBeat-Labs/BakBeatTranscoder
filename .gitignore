@@ -23,3 +23,4 @@ target
 # Python toolchain validation cache
 __pycache__/
 *.pyc
+.DS_Store
