@@ -141,7 +141,7 @@ cargo test --locked --test alac_transcode -- --nocapture
 
 ## CI distribution validation
 
-`assemble.yml`, `deploy.yml`, and `windows-build.yml` now run the strict suite after
+`assemble.yml`, `release.yml`, and `windows-build.yml` now run the strict suite after
 the production companion binaries are staged into `dist/` and before signing,
 packaging, upload, or publication:
 
@@ -157,7 +157,7 @@ installed application binary.
 
 The `bbt-only-release.yml` workflow intentionally does not run this validation:
 it stages only the BBT binary and no companion media tools. A full
-`assemble.yml`/`deploy.yml` run is required when companion binaries change or when
+`assemble.yml`/`release.yml` run is required when companion binaries change or when
 distribution-toolchain validation is required.
 
 ## Packaged artifact smoke validation

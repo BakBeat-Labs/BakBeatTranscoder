@@ -9,7 +9,7 @@ name: Assemble (unsigned release candidate)
 # To test a single tool, run its own workflow first (ffmpeg.yml, atracdenc.yml,
 # atracdenc-aal.yml, bbt.yml, netmd.yml) and confirm it passes before assembling
 # here. Assemble only when you are ready to validate a full release candidate,
-# and only after deploy.yml will actually consume it (deploy spends signing
+# and only after release.yml will actually consume it (release spends signing
 # quota).
 
 on:

@@ -1,4 +1,4 @@
-name: Build, Sign, and Release
+name: Release (signed)
 
 # Triggered either by pushing a version tag (git tag v1.2.3 && git push origin v1.2.3)
 # or manually via the "Run workflow" button (no tag needed — it creates one for
