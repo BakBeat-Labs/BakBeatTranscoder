@@ -42,12 +42,17 @@ cd "$work"
 git clone --quiet --depth 1 --branch 1.2.2 "$libsndfile_repo" libsndfile-src
 test "$(git -C libsndfile-src rev-parse HEAD)" = "$libsndfile_rev"
 
+# atracdenc only needs libsndfile's PCM/WAV I/O. Disable the MPEG codec (which
+# pulls in mpg123 when it happens to be installed on the runner) and the helper
+# programs so the build is deterministic and independent of the host packages.
 cmake_args=(
   -S libsndfile-src -B libsndfile-build
   -DCMAKE_BUILD_TYPE=Release
   -DCMAKE_POLICY_VERSION_MINIMUM=3.5
   -DBUILD_SHARED_LIBS=OFF
   -DENABLE_EXTERNAL_LIBS=OFF
+  -DENABLE_MPEG=OFF
+  -DBUILD_PROGRAMS=OFF
   -DCMAKE_INSTALL_PREFIX="$sndfile_prefix"
 )
 if [ "${is_mac:-}" ]; then

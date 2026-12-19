@@ -70,6 +70,7 @@ jobs:
       - name: Build FFmpeg from source
         if: steps.ffmpeg.outputs.cache-hit != 'true'
         run: bash scripts/toolchain/build_ffmpeg.sh ${{ steps.map.outputs.target }} ffmpeg-dist
+        shell: bash
 
       - name: Verify FFmpeg version and codecs
         if: inputs.platform != 'windows-x86_64'
