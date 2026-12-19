@@ -1,0 +1,86 @@
+name: Reusable Build NetMD driver helper
+
+on:
+  workflow_call:
+    inputs:
+      platform:
+        description: "Platform key (windows-x86_64)"
+        required: true
+        type: string
+      runner:
+        description: "GitHub runner label"
+        required: true
+        type: string
+      timeout:
+        description: "Job timeout in minutes"
+        required: false
+        default: 60
+        type: number
+    secrets: {}
+
+jobs:
+  netmd:
+    name: NetMD helper ${{ inputs.platform }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: ${{ inputs.timeout }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute NetMD cache key
+        id: key
+        run: |
+          HASH=$(python - <<'EOF'
+          import hashlib, json
+          d = json.load(open('toolchain/toolchain.lock.json'))
+          sub = {"libwdi": d["tools"]["libwdi"]}
+          print(hashlib.sha256(json.dumps(sub, sort_keys=True).encode()).hexdigest())
+          EOF
+          )
+          echo "hash=$HASH" >> "$GITHUB_OUTPUT"
+        shell: bash
+
+      - name: Cache NetMD build
+        id: netmd
+        uses: actions/cache@v4
+        with:
+          path: netmd-dist
+          key: netmd-${{ inputs.platform }}-${{ steps.key.outputs.hash }}-${{ hashFiles('.github/scripts/build-netmd-driver.ps1') }}
+
+      - name: Extract Microsoft WinUSB build redistributables
+        if: steps.netmd.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest `
+            -Uri "https://go.microsoft.com/fwlink/p/?LinkID=253170" `
+            -OutFile "$env:RUNNER_TEMP\wdfcoinstaller.msi"
+          $process = Start-Process msiexec.exe -Wait -PassThru `
+            -ArgumentList "/a", "$env:RUNNER_TEMP\wdfcoinstaller.msi", `
+              "TARGETDIR=$env:RUNNER_TEMP\wdf-redist", "/qn"
+          if ($process.ExitCode -ne 0) {
+            throw "Microsoft WinUSB redistributable extraction failed with $($process.ExitCode)"
+          }
+          if (-not (Test-Path "$env:RUNNER_TEMP\wdf-redist\Windows Kits\8.0")) {
+            throw "Microsoft WinUSB redistributables were not extracted at the expected path"
+          }
+
+      - name: Build Windows-only NetMD driver helper
+        if: steps.netmd.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          & .\.github\scripts\build-netmd-driver.ps1 `
+            -DistDirectory netmd-dist `
+            -WorkDirectory "$env:GITHUB_WORKSPACE\build-netmd-libwdi" `
+            -WdkDirectory "$env:RUNNER_TEMP\wdf-redist\Windows Kits\8.0"
+
+      - name: Verify NetMD helper
+        if: steps.netmd.outputs.cache-hit == 'true'
+        run: |
+          if (!(Test-Path "netmd-dist\bakbeat-netmd-driver.exe")) { throw "cached NetMD helper missing" }
+        shell: pwsh
+
+      - name: Upload NetMD artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: netmd-${{ inputs.platform }}
+          path: netmd-dist/**
+          retention-days: 7

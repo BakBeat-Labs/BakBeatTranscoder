@@ -1,10 +1,10 @@
 name: Build, Sign, and Release
 
 # Triggered either by pushing a version tag (git tag v1.2.3 && git push origin v1.2.3)
-# or manually via the "Run workflow" button in the Actions tab (no tag needed —
-# it creates one for you from the version you type in).
-# Only run this after test.yml has validated the unsigned builds.
-# Signing consumes quota — test first, sign once.
+# or manually via the "Run workflow" button (no tag needed — it creates one for
+# you from the version you type in). Assembles the per-unit build artifacts,
+# validates, signs/notarizes (macOS), GPG-signs (Linux), packages, and publishes
+# a GitHub Release. Only run after test.yml has validated the unsigned builds.
 
 on:
   push:
@@ -47,9 +47,84 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
+  ffmpeg:
+    name: Build FFmpeg
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-arm64
+            runner: macos-latest
+          - platform: linux-x86_64
+            runner: ubuntu-latest
+          - platform: windows-x86_64
+            runner: ubuntu-latest
+    uses: ./.github/workflows/build/build-ffmpeg.yml
+    with:
+      platform: ${{ matrix.platform }}
+      runner: ${{ matrix.runner }}
+
+  atracdenc:
+    name: Build atracdenc
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-arm64
+            runner: macos-latest
+          - platform: linux-x86_64
+            runner: ubuntu-latest
+          - platform: windows-x86_64
+            runner: windows-latest
+    uses: ./.github/workflows/build/build-atracdenc.yml
+    with:
+      platform: ${{ matrix.platform }}
+      runner: ${{ matrix.runner }}
+
+  atracdenc-aal:
+    name: Build atracdenc-aal
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-arm64
+            runner: macos-latest
+          - platform: linux-x86_64
+            runner: ubuntu-latest
+          - platform: windows-x86_64
+            runner: windows-latest
+    uses: ./.github/workflows/build/build-atracdenc-aal.yml
+    with:
+      platform: ${{ matrix.platform }}
+      runner: ${{ matrix.runner }}
+
+  bbt:
+    name: Build bbt
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-arm64
+            runner: macos-latest
+          - platform: linux-x86_64
+            runner: ubuntu-latest
+          - platform: windows-x86_64
+            runner: windows-latest
+    uses: ./.github/workflows/build/build-bbt.yml
+    with:
+      platform: ${{ matrix.platform }}
+      runner: ${{ matrix.runner }}
+
+  netmd:
+    name: Build NetMD helper
+    uses: ./.github/workflows/build/build-netmd.yml
+    with:
+      platform: windows-x86_64
+      runner: windows-latest
+
   build:
-    name: Build + Sign ${{ matrix.platform }}
-    needs: prepare
+    name: Assemble + sign ${{ matrix.platform }}
+    needs: [prepare, ffmpeg, atracdenc, atracdenc-aal, bbt, netmd]
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -58,10 +133,12 @@ jobs:
           - platform: macos-arm64
             runner: macos-latest
             archive: bbt-macos-arm64.tar.gz
-
           - platform: linux-x86_64
             runner: ubuntu-latest
             archive: bbt-linux-x86_64.tar.gz
+          - platform: windows-x86_64
+            runner: windows-latest
+            archive: bbt-windows-x86_64-unsigned.zip
 
     steps:
       - name: Checkout
@@ -71,248 +148,91 @@ jobs:
 
       - name: Set version
         run: echo "APP_VERSION=${{ needs.prepare.outputs.version }}" >> $GITHUB_ENV
-        shell: bash
 
-      # ── Rust ────────────────────────────────────────────────────────────────
+      - name: Set binary paths
+        run: |
+          if [ "${{ matrix.platform }}" = "windows-x86_64" ]; then EXT=".exe"; PY="python"; else EXT=""; PY="python3"; fi
+          echo "EXT=$EXT" >> "$GITHUB_ENV"
+          echo "PY=$PY" >> "$GITHUB_ENV"
+          echo "TOOL_BBT=$PWD/dist/bbt$EXT" >> "$GITHUB_ENV"
+          echo "TOOL_FFMPEG=$PWD/dist/ffmpeg$EXT" >> "$GITHUB_ENV"
+          echo "TOOL_FFPROBE=$PWD/dist/ffprobe$EXT" >> "$GITHUB_ENV"
+          echo "TOOL_ATRACDENC=$PWD/dist/atracdenc$EXT" >> "$GITHUB_ENV"
+          echo "TOOL_AAL=$PWD/dist/atracdenc-aal$EXT" >> "$GITHUB_ENV"
+        shell: bash
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Add macOS target
-        if: matrix.platform == 'macos-arm64'
-        run: |
-          rustup target add aarch64-apple-darwin
-
-      - name: Add Linux musl target
-        if: matrix.platform == 'linux-x86_64'
-        run: |
-          rustup target add x86_64-unknown-linux-musl
-          sudo apt-get install -y musl-tools
-
-      - name: Cache Rust build artifacts
-        uses: actions/cache@v4
+      - name: Download FFmpeg artifact
+        uses: actions/download-artifact@v4
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target/
-          key: ${{ matrix.platform }}-cargo-${{ hashFiles('Cargo.lock') }}
-          restore-keys: ${{ matrix.platform }}-cargo-
+          name: ffmpeg-${{ matrix.platform }}
+          path: unit-ffmpeg
 
-      # ── Build bbt ──────────────────────────────────────────────────────────
+      - name: Download atracdenc artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: atracdenc-${{ matrix.platform }}
+          path: unit-atracdenc
 
-      - name: Build bbt (macOS arm64)
-        if: matrix.platform == 'macos-arm64'
+      - name: Download atracdenc-aal artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: atracdenc-aal-${{ matrix.platform }}
+          path: unit-aal
+
+      - name: Download bbt artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: bbt-${{ matrix.platform }}
+          path: unit-bbt
+
+      - name: Download NetMD artifact
+        if: matrix.platform == 'windows-x86_64'
+        uses: actions/download-artifact@v4
+        with:
+          name: netmd-windows-x86_64
+          path: unit-netmd
+
+      - name: Assemble dist
         run: |
-          cargo build --release --target aarch64-apple-darwin
           mkdir -p dist
-          cp target/aarch64-apple-darwin/release/bbt dist/bbt
-          lipo -archs dist/bbt | grep -qw arm64
-
-      - name: Build bbt (Linux)
-        if: matrix.platform == 'linux-x86_64'
-        run: |
-          cargo build --release --target x86_64-unknown-linux-musl
-          mkdir -p dist
-          cp target/x86_64-unknown-linux-musl/release/bbt dist/bbt
-
-      # ── Bundle FFmpeg + ffprobe ────────────────────────────────────────────
-
-      - name: Bundle FFmpeg (macOS)
-        if: matrix.platform == 'macos-arm64'
-        run: |
-          # Built from source via BakBeat-Labs' fork of kiimelon's Apple
-          # Silicon build. The upstream kiimelon prebuilt release lacks
-          # libxvid, which the GPX MT861B target requires.
-          brew install cmake meson ninja autoconf automake libtool pkg-config
-
-          FFMPEG_FORK_COMMIT="36624bd13388e1809e1e9728fbe6c22dc319e207"
-          git clone --quiet --depth 1 --branch add-libxvid \
-            https://github.com/BakBeat-Labs/FFmpeg-arm-silicon.git \
-            ffmpeg-arm-silicon
-          test "$(git -C ffmpeg-arm-silicon rev-parse HEAD)" = "$FFMPEG_FORK_COMMIT"
-          for patch in "$GITHUB_WORKSPACE"/patches/ffmpeg-arm-silicon-*.patch; do
-            git -C ffmpeg-arm-silicon apply "$patch"
-          done
-          VERIFY_CALLS=$(grep -RIl "verify-static-suite" ffmpeg-arm-silicon/scripts)
-          test -n "$VERIFY_CALLS"
-          perl -0pi -e 's@(\n[^\n]*verify-static-suite[^\n]*\n)@\nBBT_SCRIPT_DIR="\$(cd "\$(dirname "\${BASH_SOURCE[0]}")" && pwd)"\necho "[bbt] deleting Xvid shared libraries before static verification" >&2\nfind "\$BBT_SCRIPT_DIR/../local-static" -name "libxvidcore*.dylib" -print -delete\n$1@' $VERIFY_CALLS
-          grep -R "deleting Xvid shared libraries" -n ffmpeg-arm-silicon/scripts
-          mkdir -p ci-bin
-          cat > ci-bin/install <<'EOF'
-          #!/usr/bin/env bash
-          set -euo pipefail
-          filtered=()
-          skipped_shared=false
-          kept_xvid_static=false
-          for arg in "$@"; do
-            case "$arg" in
-              *libxvidcore*.dylib)
-                echo "[bbt] suppressing Xvid shared-library install argument: $arg" >&2
-                skipped_shared=true
-                ;;
-              *libxvidcore*.a)
-                filtered+=("$arg")
-                kept_xvid_static=true
-                ;;
-              *) filtered+=("$arg") ;;
-            esac
-          done
-          if [ "$skipped_shared" = true ] && [ "$kept_xvid_static" = false ]; then
-            exit 0
+          cp unit-ffmpeg/ffmpeg* dist/
+          cp unit-atracdenc/atracdenc* dist/
+          cp -r unit-atracdenc/relink dist/relink
+          cp unit-aal/atracdenc-aal* dist/
+          cp -r unit-aal/notices dist/notices
+          cp unit-bbt/bbt* dist/
+          if [ "${{ matrix.platform }}" = "windows-x86_64" ]; then
+            cp unit-netmd/* dist/
           fi
-          exec /usr/bin/install "${filtered[@]}"
-          EOF
-          chmod +x ci-bin/install
-          (cd ffmpeg-arm-silicon && PATH="$GITHUB_WORKSPACE/ci-bin:$PATH" bash scripts/build-all-static.sh)
-
-          cp ffmpeg-arm-silicon/local-static/bin/ffmpeg dist/ffmpeg
-          cp ffmpeg-arm-silicon/local-static/bin/ffprobe dist/ffprobe
-          chmod +x dist/ffmpeg dist/ffprobe
-          lipo -archs dist/ffmpeg | grep -qw arm64
-          lipo -archs dist/ffprobe | grep -qw arm64
-          dist/ffmpeg -hide_banner -encoders | grep -qw libxvid
-          dist/ffmpeg -hide_banner -encoders | grep -qw libx265
-          ! otool -L dist/ffmpeg | grep -q libxvidcore
-
-      - name: Bundle FFmpeg (Linux)
-        if: matrix.platform == 'linux-x86_64'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # Pinned BtbN 8.1 full/GPL build. The LGPL variant omits x264/x265/xvid;
-          # the full profile preserves the product's advertised codecs.
-          FFMPEG_URL="https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-06-12-40/ffmpeg-n8.1.4-4-g49be4137df-linux64-gpl-8.1.tar.xz"
-          FFMPEG_SHA256="8b309a5a7024eb1b5e34d2fed70a329f5194b50cdfbcd5b26ddff9f879a78089"
-          curl -fSL "$FFMPEG_URL" -o ffmpeg-linux.tar.xz
-          echo "$FFMPEG_SHA256  ffmpeg-linux.tar.xz" | sha256sum -c -
-          tar -xJf ffmpeg-linux.tar.xz
-          cp ffmpeg-*/bin/ffmpeg dist/ffmpeg
-          cp ffmpeg-*/bin/ffprobe dist/ffprobe
-          chmod +x dist/ffmpeg dist/ffprobe
-
-      # ── Build atracdenc ────────────────────────────────────────────────────
-      # atracdenc requires libsndfile for PCM I/O.
-      # macOS: atracdenc's build still emits a Universal binary internally, so
-      # libsndfile must provide both slices. We thin the packaged binary to arm64.
-
-      - name: Build atracdenc (macOS)
-        if: matrix.platform == 'macos-arm64'
-        run: |
-          # Build Universal libsndfile and install to a local prefix.
-          # CMAKE_PREFIX_PATH lets cmake find it automatically.
-          SNDFILE_PREFIX=$(pwd)/libsndfile-install
-
-          git clone --quiet --depth 1 --branch 1.2.2 https://github.com/libsndfile/libsndfile.git libsndfile-src
-          test "$(git -C libsndfile-src rev-parse HEAD)" = "72f6af15e8f85157bd622ed45b979025828b7001"
-          cmake -S libsndfile-src -B libsndfile-build \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-            -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
-            -DBUILD_SHARED_LIBS=OFF \
-            -DENABLE_EXTERNAL_LIBS=OFF \
-            -DCMAKE_INSTALL_PREFIX="$SNDFILE_PREFIX"
-          cmake --build libsndfile-build
-          cmake --install libsndfile-build
-
-          git clone --quiet --filter=blob:none --no-checkout https://github.com/dcherednik/atracdenc.git atracdenc-src
-          git -C atracdenc-src fetch --quiet --depth 1 origin cb170709f836cb43dc0312455188c791159d81dc
-          git -C atracdenc-src checkout --quiet --detach FETCH_HEAD
-          git -C atracdenc-src submodule update --init --recursive --depth 1
-          test "$(git -C atracdenc-src rev-parse HEAD)" = "cb170709f836cb43dc0312455188c791159d81dc"
-          cmake -S atracdenc-src -B atracdenc-build \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_OSX_ARCHITECTURES="arm64" \
-            -DCMAKE_PREFIX_PATH="$SNDFILE_PREFIX"
-          cmake --build atracdenc-build --config Release
-          BIN=$(find atracdenc-build -name "atracdenc" -not -name "*.cmake" -type f | head -1)
-          if [ "$(lipo -archs "$BIN")" = "arm64" ]; then
-            cp "$BIN" dist/atracdenc
-          else
-            lipo "$BIN" -thin arm64 -output dist/atracdenc
-          fi
-          chmod +x dist/atracdenc
-          test "$(lipo -archs dist/atracdenc)" = "arm64"
-
-      - name: Build atracdenc (Linux)
-        if: matrix.platform == 'linux-x86_64'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake build-essential
-          git clone --quiet --depth 1 --branch 1.2.2 https://github.com/libsndfile/libsndfile.git libsndfile-src
-          test "$(git -C libsndfile-src rev-parse HEAD)" = "72f6af15e8f85157bd622ed45b979025828b7001"
-          cmake -S libsndfile-src -B libsndfile-build \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-            -DBUILD_SHARED_LIBS=OFF \
-            -DENABLE_EXTERNAL_LIBS=OFF \
-            -DCMAKE_INSTALL_PREFIX="$PWD/libsndfile-install"
-          cmake --build libsndfile-build
-          cmake --install libsndfile-build
-          git clone --quiet --filter=blob:none --no-checkout https://github.com/dcherednik/atracdenc.git atracdenc-src
-          git -C atracdenc-src fetch --quiet --depth 1 origin cb170709f836cb43dc0312455188c791159d81dc
-          git -C atracdenc-src checkout --quiet --detach FETCH_HEAD
-          git -C atracdenc-src submodule update --init --recursive --depth 1
-          test "$(git -C atracdenc-src rev-parse HEAD)" = "cb170709f836cb43dc0312455188c791159d81dc"
-          cmake -S atracdenc-src -B atracdenc-build \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-            -DCMAKE_PREFIX_PATH="$PWD/libsndfile-install"
-          cmake --build atracdenc-build --config Release
-          BIN=$(find atracdenc-build -name "atracdenc" -not -name "*.cmake" -type f | head -1)
-          cp "$BIN" dist/atracdenc
-          chmod +x dist/atracdenc
-
-      # ── Build AtracDEnc-AAL (ATRAC Advanced Lossless) ──────────────────────
-      # Checksum-pinned release source; runs the upstream test suite.
-
-      - name: Build atracdenc-aal
-        run: |
-          python3 scripts/toolchain/build_aal.py \
-            --output dist \
-            ${{ matrix.platform == 'macos-arm64' && '--osx-arch arm64 --osx-deployment-target 26.0' || '' }}
-
-      # ── Distribution validation ────────────────────────────────────────────
-      # Validate before signing/notarization and before packaging/publication.
-      # The strict suite and packaged smoke both use the staged dist companion
-      # binaries; the packaged smoke uses the actual release-built dist/bbt.
-
-      - name: Verify atracdenc relinkability
-        run: |
-          ATRA=$(find atracdenc-build -type f -name atracdenc -not -name '*.cmake' | head -1)
-          test -n "$ATRA"
-          rm -f "$ATRA"
-          cmake --build atracdenc-build --config Release --target atracdenc
-          test -x "$ATRA"
-          "$ATRA" -h >/dev/null
-
-      - name: Package atracdenc relink kit (Linux)
-        if: matrix.platform == 'linux-x86_64'
-        run: |
-          mkdir -p dist/relink
-          tar -czf dist/relink/atracdenc-relink-kit.tar.gz atracdenc-build libsndfile-install
-          printf 'atracdenc LGPL-2.1 relink kit\n\nObject files, static libsndfile, CMake link metadata, and build configuration are included.\nRe-run the recorded CMake target after replacing libsndfile to relink atracdenc.\n' > dist/relink/RELINK.md
+          chmod +x dist/bbt dist/bbt.exe dist/ffmpeg dist/ffmpeg.exe \
+            dist/ffprobe dist/ffprobe.exe dist/atracdenc dist/atracdenc.exe \
+            dist/atracdenc-aal dist/atracdenc-aal.exe 2>/dev/null || true
+          ls -lh dist/
+        shell: bash
 
       - name: Validate locked toolchain
         run: |
-          python3 scripts/toolchain/verify_toolchain.py \
+          $PY scripts/toolchain/verify_toolchain.py \
             --manifest toolchain/toolchain.lock.json \
             --platform "${{ matrix.platform }}" \
-            --ffmpeg dist/ffmpeg \
-            --ffprobe dist/ffprobe \
-            --atracdenc dist/atracdenc \
-            --atracdenc-aal dist/atracdenc-aal \
-            --bbt dist/bbt \
+            --ffmpeg "$TOOL_FFMPEG" \
+            --ffprobe "$TOOL_FFPROBE" \
+            --atracdenc "$TOOL_ATRACDENC" \
+            --atracdenc-aal "$TOOL_AAL" \
+            --bbt "$TOOL_BBT" \
             --json-out dist/toolchain-verification.json
+        shell: bash
 
       - name: Strict distribution validation
         env:
           BBT_DISTRIBUTION_VALIDATION: "1"
-          BBT_FFMPEG_PATH: ${{ github.workspace }}/dist/ffmpeg
-          BBT_FFPROBE_PATH: ${{ github.workspace }}/dist/ffprobe
-          BBT_ATRACDENC_PATH: ${{ github.workspace }}/dist/atracdenc
-          BBT_ATRACDENC_AAL_PATH: ${{ github.workspace }}/dist/atracdenc-aal
+          BBT_FFMPEG_PATH: ${{ env.TOOL_FFMPEG }}
+          BBT_FFPROBE_PATH: ${{ env.TOOL_FFPROBE }}
+          BBT_ATRACDENC_PATH: ${{ env.TOOL_ATRACDENC }}
+          BBT_ATRACDENC_AAL_PATH: ${{ env.TOOL_AAL }}
         run: |
           export PATH="$PWD/dist:$PATH"
           cargo test --locked -- --nocapture
@@ -320,32 +240,26 @@ jobs:
       - name: Generate compliance materials
         run: |
           cp LICENSE dist/LICENSE
-          python3 scripts/toolchain/generate_compliance.py \
+          $PY scripts/toolchain/generate_compliance.py \
             --manifest toolchain/toolchain.lock.json \
             --platform "${{ matrix.platform }}" \
             --output dist \
             --bin-dir dist
 
       - name: Packaged distribution smoke test
+        if: matrix.platform != 'windows-x86_64'
         run: bash scripts/validate-distribution.sh dist
 
-      # ── Code signing ───────────────────────────────────────────────────────
-      #
-      # macOS: Apple Developer ID signing + notarization.
-      #   SSL.com certificates cannot be used for Apple Gatekeeper notarization —
-      #   Apple requires Developer ID certificates from the Apple Developer Program.
-      #   Required secrets: MACOS_CERTIFICATE (base64 .p12), MACOS_CERTIFICATE_PWD,
-      #                     KEYCHAIN_PASSWORD, APPLE_DEVELOPER_IDENTITY,
-      #                     APPLE_ID, APPLE_APP_PASSWORD, APPLE_TEAM_ID
-      #
-      # Linux: No binary code signing equivalent. Instead, the release archive is
-      #   detached-signed with GPG so users can verify provenance.
-      #   Required secrets: GPG_PRIVATE_KEY (armored private key),
-      #                     GPG_PASSPHRASE, GPG_KEY_ID
-      #
-      # Windows: not built here — Windows binaries are built and signed locally.
+      - name: Packaged distribution smoke test (Windows)
+        if: matrix.platform == 'windows-x86_64'
+        run: pwsh -NoProfile -File scripts/validate-distribution.ps1 -Dist dist
 
-      # ── macOS: Apple Developer ID ──────────────────────────────────────────
+      # ── Code signing ───────────────────────────────────────────────────────
+      # macOS: Apple Developer ID signing + notarization (Apple requires
+      # Developer ID certs; SSL.com certs cannot be used for Gatekeeper).
+      # Linux: no binary signing; the archive is detached-signed with GPG.
+      # Windows: not signed here — the unsigned archive is Authenticode-signed
+      # locally and uploaded to the Release manually.
 
       - name: Import Apple signing certificate
         if: env.SIGN_CODE == 'true' && matrix.platform == 'macos-arm64'
@@ -366,8 +280,7 @@ jobs:
           security find-identity -v -p codesigning "$KEYCHAIN_PATH"
           if ! security find-identity -v -p codesigning "$KEYCHAIN_PATH" \
             | grep -F "Developer ID Application:"; then
-            echo "Expected a Developer ID Application certificate for Gatekeeper distribution." >&2
-            echo "The imported certificate is probably an Apple Development certificate." >&2
+            echo "Expected a Developer ID Application certificate." >&2
             exit 1
           fi
 
@@ -387,38 +300,24 @@ jobs:
             fi
           done
 
-      - name: Stage, sign, package, and validate macOS relink kit
+      - name: Sign and validate macOS atracdenc relink kit
         if: env.SIGN_CODE == 'true' && matrix.platform == 'macos-arm64'
         run: |
-          # The archive previously shipped packaged the whole atracdenc-build
-          # and libsndfile-install trees, carrying unsigned Mach-O files that
-          # the notary rejects: CompilerId compiler probes, CMake scratch/log
-          # files, the redundant re-linked atracdenc executable, libgha test
-          # executables, and libsndfile's unrelated utilities. Every recorded
-          # production link input is retained, and the remaining standalone
-          # Mach-O objects receive the same Developer ID signature as the dist
-          # binaries before the kit is compressed.
-          KIT=dist/relink/kit
-          rm -rf "$KIT"
-          mkdir -p "$KIT"
-          cp -R atracdenc-build libsndfile-install "$KIT"/
-          find "$KIT" -type d -name 'CompilerId*' -prune -exec rm -rf {} +
-          rm -f "$KIT"/atracdenc-build/CMakeFiles/*/CMakeDetermineCompiler*.bin
-          rm -rf "$KIT"/atracdenc-build/CMakeFiles/CMakeTmp* "$KIT"/atracdenc-build/CMakeFiles/CMakeScratch*
-          rm -f "$KIT"/atracdenc-build/CMakeFiles/CMakeOutput.log \
-                "$KIT"/atracdenc-build/CMakeFiles/CMakeError.log \
-                "$KIT"/atracdenc-build/CMakeFiles/CMakeConfigureLog.yaml*
-          rm -f "$KIT"/atracdenc-build/src/atracdenc
-          rm -f "$KIT"/atracdenc-build/src/lib/libgha/dtmf \
-                "$KIT"/atracdenc-build/src/lib/libgha/main \
-                "$KIT"/atracdenc-build/src/lib/libgha/ut
-          rm -rf "$KIT"/atracdenc-build/src/lib/libgha/CMakeFiles/dtmf.dir \
-                "$KIT"/atracdenc-build/src/lib/libgha/CMakeFiles/main.dir \
-                "$KIT"/atracdenc-build/src/lib/libgha/CMakeFiles/ut.dir
-          rm -rf "$KIT"/libsndfile-install/bin "$KIT"/libsndfile-install/share
+          KIT="$RUNNER_TEMP/relink-kit"
+          rm -rf "$KIT"; mkdir -p "$KIT"
+          tar -xzf dist/relink/atracdenc-relink-kit.tar.gz -C "$KIT"
 
-          # The staged tree must still contain every recorded production link
-          # input (the recorded link script and each static archive it names).
+          # Sign every standalone Mach-O member (fat relocatable objects) with
+          # the same Developer ID configuration used for the dist binaries.
+          for f in $(find "$KIT" -type f); do
+            if file "$f" | grep -q 'Mach-O' && ! file "$f" | grep -q 'ar archive'; then
+              codesign --force --options runtime --timestamp \
+                --sign "${{ secrets.APPLE_DEVELOPER_IDENTITY }}" "$f"
+              codesign --verify --strict --verbose=4 "$f" || exit 1
+            fi
+          done
+
+          # Every recorded production link input must remain present.
           for asset in \
             atracdenc-build/src/CMakeFiles/atracdenc.dir/link.txt \
             atracdenc-build/src/CMakeFiles/atracdenc.dir/main.cpp.o \
@@ -433,37 +332,19 @@ jobs:
             test -f "$KIT/$asset" || { echo "missing relink asset: $asset" >&2; exit 1; }
           done
 
-          # Sign every standalone Mach-O member (fat relocatable objects) with
-          # the same Developer ID configuration used for the dist binaries.
-          for f in $(find "$KIT" -type f); do
-            if file "$f" | grep -q 'Mach-O' && ! file "$f" | grep -q 'ar archive'; then
-              codesign --force --options runtime --timestamp \
-                --sign "${{ secrets.APPLE_DEVELOPER_IDENTITY }}" "$f"
-              codesign --verify --strict --verbose=4 "$f" >/dev/null || exit 1
-            fi
-          done
-
-          mkdir -p dist/relink
-          printf 'atracdenc LGPL-2.1 relink kit\n\nObject files, static libsndfile, CMake link metadata, and build configuration are included.\nRe-run the recorded CMake target after replacing libsndfile to relink atracdenc.\n\nMach-O members are Developer ID-signed. Compiler probes, test executables, libsndfile utilities, and the re-linked binary copy are not included.\n' > dist/relink/RELINK.md
-
+          printf 'atracdenc LGPL-2.1 relink kit\n\nObject files, static libsndfile, CMake link metadata, and build configuration are included.\nRe-run the recorded CMake target after replacing libsndfile to relink atracdenc.\n\nMach-O members are Developer ID-signed.\n' \
+            > "$KIT/RELINK.md"
+          rm -f dist/relink/atracdenc-relink-kit.tar.gz
           tar -czf dist/relink/atracdenc-relink-kit.tar.gz \
-            -C "$KIT" atracdenc-build libsndfile-install
+            -C "$KIT" atracdenc-build libsndfile-install RELINK.md
 
-          # Temporary staging directory must not reach the distribution. Remove
-          # it before the validation step changes directory.
-          rm -rf dist/relink/kit
-
-          # Relinkability must hold from the ACTUAL packaged materials: extract
-          # the kit to a fresh path, relocate the recorded build-tree paths, and
-          # execute the recorded link script (the step the CMake target runs)
-          # against the extracted objects, archives, and libsndfile.
+          # Relinkability must hold from the ACTUAL packaged materials.
           VERIFY="$RUNNER_TEMP/relink-verify"
-          rm -rf "$VERIFY"
-          mkdir -p "$VERIFY"
+          rm -rf "$VERIFY"; mkdir -p "$VERIFY"
           tar -xzf dist/relink/atracdenc-relink-kit.tar.gz -C "$VERIFY"
           find "$VERIFY" -type f \( -name 'Makefile*' -o -name '*.make' -o -name '*.cmake' -o -name '*.txt' \) \
             -print0 | while IFS= read -r -d '' f; do
-              sed -i '' "s|$GITHUB_WORKSPACE|$VERIFY|g" "$f"
+              sed -i.bak "s|$GITHUB_WORKSPACE/atracdenc-work|$VERIFY|g" "$f"
             done
           cd "$VERIFY/atracdenc-build/src"
           cmake -E cmake_link_script CMakeFiles/atracdenc.dir/link.txt --verbose=0
@@ -473,17 +354,12 @@ jobs:
       - name: Notarize macOS binaries
         if: env.SIGN_CODE == 'true' && matrix.platform == 'macos-arm64'
         run: |
-          # Zip the dist directory for submission
           ditto -c -k --keepParent dist bbt-notarize.zip
           xcrun notarytool submit bbt-notarize.zip \
             --apple-id "${{ secrets.APPLE_ID }}" \
             --password "${{ secrets.APPLE_APP_PASSWORD }}" \
             --team-id "${{ secrets.APPLE_TEAM_ID }}" \
             --wait
-          # Note: xcrun stapler only works for .app/.pkg/.dmg.
-          # For standalone binaries, Gatekeeper verifies notarization online.
-
-      # ── Bundle license files ───────────────────────────────────────────────
 
       # ── Package ────────────────────────────────────────────────────────────
 
@@ -491,14 +367,17 @@ jobs:
         run: |
           ls -lh dist/
           cd dist
-          tar -czf ../${{ matrix.archive }} .
+          if [ "${{ matrix.platform }}" = "windows-x86_64" ]; then
+            pwsh -NoProfile -Command "Compress-Archive -Path * -DestinationPath ../${{ matrix.archive }} -Force"
+          else
+            tar -czf ../${{ matrix.archive }} .
+          fi
 
       - name: Verify packaged macOS archive
         if: matrix.platform == 'macos-arm64'
         run: |
           VERIFY_DIR="$RUNNER_TEMP/bbt-bundle-verify"
-          rm -rf "$VERIFY_DIR"
-          mkdir -p "$VERIFY_DIR"
+          rm -rf "$VERIFY_DIR"; mkdir -p "$VERIFY_DIR"
           tar -xzf "${{ matrix.archive }}" -C "$VERIFY_DIR"
           for binary in bbt ffmpeg ffprobe atracdenc atracdenc-aal; do
             test -x "$VERIFY_DIR/$binary"
@@ -533,7 +412,7 @@ jobs:
 
       - name: Generate corresponding source
         run: |
-          python3 scripts/toolchain/fetch_sources.py \
+          $PY scripts/toolchain/fetch_sources.py \
             --manifest toolchain/toolchain.lock.json \
             --platform "${{ matrix.platform }}" \
             --output source-dist
@@ -607,10 +486,8 @@ jobs:
             gpg --verify bbt-linux-x86_64.tar.gz.asc bbt-linux-x86_64.tar.gz
             ```
 
-            See the [README](https://github.com/${{ github.repository }}#readme) for the public key.
-
             ### Bundled tools and corresponding source
-            - FFmpeg / ffprobe: GPL-3.0-or-later (full profile; x264/x265/xvid enabled)
+            - FFmpeg / ffprobe: GPL-3.0-or-later, built from deckard-ffmpeg (fork of FFmpeg 9.1; deckard's modifications are LGPL-2.1+, combined under GPL). Full profile; x264/x265/xvid/aom enabled.
             - atracdenc: LGPL-2.1 (statically links libsndfile LGPL-2.1-or-later)
             - atracdenc-aal (AtracDEnc-AAL, ATRAC Advanced Lossless): LGPL-2.1-or-later
 

@@ -1,0 +1,104 @@
+name: Reusable Build atracdenc
+
+on:
+  workflow_call:
+    inputs:
+      platform:
+        description: "Platform key from toolchain.lock.json"
+        required: true
+        type: string
+      runner:
+        description: "GitHub runner label"
+        required: true
+        type: string
+      timeout:
+        description: "Job timeout in minutes"
+        required: false
+        default: 90
+        type: number
+    secrets: {}
+
+jobs:
+  atracdenc:
+    name: atracdenc ${{ inputs.platform }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: ${{ inputs.timeout }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Cache key scoped to atracdenc + libsndfile so an FFmpeg/bbt/aal bump
+      # never invalidates this unit.
+      - name: Compute atracdenc cache key
+        id: key
+        run: |
+          HASH=$("${{ runner.os == 'Windows' && 'python' || 'python3' }}" - <<'EOF'
+          import hashlib, json
+          d = json.load(open('toolchain/toolchain.lock.json'))
+          sub = {"atracdenc": d["tools"]["atracdenc"], "libsndfile": d["tools"]["libsndfile"]}
+          print(hashlib.sha256(json.dumps(sub, sort_keys=True).encode()).hexdigest())
+          EOF
+          )
+          echo "hash=$HASH" >> "$GITHUB_OUTPUT"
+        shell: bash
+
+      - name: Cache atracdenc build
+        id: atracdenc
+        uses: actions/cache@v4
+        with:
+          path: atracdenc-dist
+          key: atracdenc-${{ inputs.platform }}-${{ steps.key.outputs.hash }}-${{ hashFiles('scripts/toolchain/build_atracdenc.sh') }}
+
+      - name: Build atracdenc from source
+        if: steps.atracdenc.outputs.cache-hit != 'true'
+        run: bash scripts/toolchain/build_atracdenc.sh atracdenc-work atracdenc-dist
+        shell: bash
+
+      - name: Verify atracdenc
+        run: |
+          EXT=""; [ "${{ inputs.platform }}" = "windows-x86_64" ] && EXT=".exe"
+          "$PWD/atracdenc-dist/atracdenc$EXT" -h >/dev/null
+        shell: bash
+
+      - name: Verify atracdenc relink kit (Windows)
+        if: inputs.platform == 'windows-x86_64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN=$(find atracdenc-work/atracdenc-build -name "atracdenc.exe" -not -name "*.cmake" -type f | head -1)
+          test -n "$BIN"
+          rm -f "$BIN"
+          cmake --build atracdenc-work/atracdenc-build --config Release --target atracdenc
+          test -f "$BIN"
+          "$BIN" -h >/dev/null
+
+      - name: Verify atracdenc relink kit
+        if: inputs.platform != 'windows-x86_64'
+        run: |
+          set -euo pipefail
+          VERIFY="$RUNNER_TEMP/relink-verify"
+          rm -rf "$VERIFY"; mkdir -p "$VERIFY"
+          tar -xzf atracdenc-dist/relink/atracdenc-relink-kit.tar.gz -C "$VERIFY"
+          # Relocate the recorded build-tree paths to the extracted kit.
+          WORKABS="$(pwd)/atracdenc-work"
+          find "$VERIFY" -type f \( -name 'Makefile*' -o -name '*.make' -o -name '*.cmake' -o -name '*.txt' \) \
+            -print0 | while IFS= read -r -d '' f; do sed -i.bak "s|$WORKABS|$VERIFY|g" "$f"; done
+          if [ "${{ inputs.platform }}" = "macos-arm64" ]; then
+            for f in $(find "$VERIFY" -type f); do
+              if file "$f" | grep -q 'Mach-O' && ! file "$f" | grep -q 'ar archive'; then
+                codesign --force --options runtime --sign - "$f"
+                codesign --verify --strict --verbose=4 "$f" >/dev/null || exit 1
+              fi
+            done
+          fi
+          cd "$VERIFY/atracdenc-build/src"
+          cmake -E cmake_link_script CMakeFiles/atracdenc.dir/link.txt --verbose=0
+          test -x atracdenc
+          ./atracdenc -h >/dev/null
+        shell: bash
+
+      - name: Upload atracdenc artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: atracdenc-${{ inputs.platform }}
+          path: atracdenc-dist/**
+          retention-days: 7

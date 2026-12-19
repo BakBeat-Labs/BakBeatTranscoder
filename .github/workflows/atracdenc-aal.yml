@@ -1,0 +1,31 @@
+name: Build atracdenc-aal
+
+# Builds only the atracdenc-aal unit for every platform. Run this when you bump
+# the AtracDEnc-AAL source pin or build script, without rebuilding the other
+# embedded tools.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/toolchain/build_aal.py'
+      - 'toolchain/toolchain.lock.json'
+
+jobs:
+  aal:
+    name: atracdenc-aal ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-arm64
+            runner: macos-latest
+          - platform: linux-x86_64
+            runner: ubuntu-latest
+          - platform: windows-x86_64
+            runner: windows-latest
+    uses: ./.github/workflows/build/build-atracdenc-aal.yml
+    with:
+      platform: ${{ matrix.platform }}
+      runner: ${{ matrix.runner }}

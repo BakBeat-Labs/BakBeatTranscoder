@@ -1,0 +1,51 @@
+name: Reusable Build bbt
+
+on:
+  workflow_call:
+    inputs:
+      platform:
+        description: "Platform key from toolchain.lock.json"
+        required: true
+        type: string
+      runner:
+        description: "GitHub runner label"
+        required: true
+        type: string
+      timeout:
+        description: "Job timeout in minutes"
+        required: false
+        default: 60
+        type: number
+    secrets: {}
+
+jobs:
+  bbt:
+    name: bbt ${{ inputs.platform }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: ${{ inputs.timeout }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/
+          key: bbt-${{ inputs.platform }}-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: bbt-${{ inputs.platform }}-cargo-
+
+      - name: Build bbt from source
+        run: bash scripts/toolchain/build_bbt.sh ${{ inputs.platform }} bbt-dist
+        shell: bash
+
+      - name: Upload bbt artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bbt-${{ inputs.platform }}
+          path: bbt-dist/**
+          retention-days: 7

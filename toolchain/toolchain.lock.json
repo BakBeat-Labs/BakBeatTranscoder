@@ -4,9 +4,10 @@
   "description": "Authoritative full-feature toolchain for BakBeat Transcoder and downstream apps. Every source input is pinned to an immutable commit or checksum-verified archive.",
   "license_expression": "GPL-3.0-or-later",
   "ffmpeg": {
-    "version": "8.1",
-    "source": "https://ffmpeg.org/releases/ffmpeg-8.1.tar.xz",
-    "source_sha256": "b072aed6871998cce9b36e7774033105ca29e33632be5b6347f3206898e0756a",
+    "version": "9.1-deckard-p9.2",
+    "source": "https://github.com/timsoret/deckard-ffmpeg.git",
+    "ref": "deckard-9.1-p9.2",
+    "revision": "1bf97861edf752a3b5a7b9332e4c0ae1f1bccd93",
     "license": "GPL-3.0-or-later",
     "license_text": "licenses/GPL-3.0.txt",
     "configure": [
@@ -370,48 +371,37 @@
         "patches": [
           "patches/ffmpeg-arm-silicon-enable-libaom.patch",
           "patches/ffmpeg-arm-silicon-enable-libx265.patch",
-          "patches/ffmpeg-arm-silicon-lame-config-sub.patch"
+          "patches/ffmpeg-arm-silicon-lame-config-sub.patch",
+          "patches/ffmpeg-arm-silicon-use-deckard-ffmpeg.patch"
         ],
         "ref": "add-libxvid"
       },
       "archive": "bbt-macos-arm64.tar.gz"
     },
     "linux-x86_64": {
-      "build": "prebuilt",
-      "source": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-06-12-40/ffmpeg-n8.1.4-4-g49be4137df-linux64-gpl-8.1.tar.xz",
-      "source_sha256": "8b309a5a7024eb1b5e34d2fed70a329f5194b50cdfbcd5b26ddff9f879a78089",
-      "ffmpeg_version": "n8.1.4-4-g49be4137df",
-      "license": "GPL-3.0-or-later",
+      "build": "source",
+      "ffmpeg": "ffmpeg",
+      "patches": [
+        "patches/ffmpeg-builds-use-deckard-ffmpeg.patch"
+      ],
       "archive": "bbt-linux-x86_64.tar.gz",
       "source_correspondence": {
         "build_repo": "https://github.com/FFmpeg-Builds/FFmpeg-Builds.git",
         "build_revision": "451e14d68f79cb7aa7916ff7f50961fc306ffb1f",
-        "build_tag": "autobuild-2026-12-06-12-40",
-        "ffmpeg_version": "n8.1.4-4-g49be4137df",
-        "ffmpeg_branch": "release/8.1",
-        "build_scripts_sha256": "2674e542dbb2a16706f85fe8662433e8a2ec03afe3446856768c8ce8abe138b8",
-        "references": "toolchain/btbn-source-references.json",
-        "ffmpeg_repo": "https://github.com/FFmpeg/FFmpeg.git",
-        "ffmpeg_commit": "49be4137df347c3f97f335e0eb09473d187201bd"
+        "references": "toolchain/btbn-source-references.json"
       }
     },
     "windows-x86_64": {
-      "build": "prebuilt",
-      "source": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-06-12-40/ffmpeg-n8.1.4-4-g49be4137df-win64-gpl-8.1.zip",
-      "source_sha256": "8e01578448bbc41105c7d5f1d7310c1c20675cf44f84fee56522b56c8c76d34e",
-      "ffmpeg_version": "n8.1.4-4-g49be4137df",
-      "license": "GPL-3.0-or-later",
+      "build": "source",
+      "ffmpeg": "ffmpeg",
+      "patches": [
+        "patches/ffmpeg-builds-use-deckard-ffmpeg.patch"
+      ],
       "archive": "bbt-windows-x86_64-unsigned.zip",
       "source_correspondence": {
         "build_repo": "https://github.com/FFmpeg-Builds/FFmpeg-Builds.git",
         "build_revision": "451e14d68f79cb7aa7916ff7f50961fc306ffb1f",
-        "build_tag": "autobuild-2026-12-06-12-40",
-        "ffmpeg_version": "n8.1.4-4-g49be4137df",
-        "ffmpeg_branch": "release/8.1",
-        "build_scripts_sha256": "2674e542dbb2a16706f85fe8662433e8a2ec03afe3446856768c8ce8abe138b8",
-        "references": "toolchain/btbn-source-references.json",
-        "ffmpeg_repo": "https://github.com/FFmpeg/FFmpeg.git",
-        "ffmpeg_commit": "49be4137df347c3f97f335e0eb09473d187201bd"
+        "references": "toolchain/btbn-source-references.json"
       }
     }
   },

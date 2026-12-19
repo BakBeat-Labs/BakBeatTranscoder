@@ -24,3 +24,11 @@ target
 __pycache__/
 *.pyc
 .DS_Store
+
+# Per-unit toolchain build outputs (transient CI/local build artifacts)
+ffmpeg-dist/
+atracdenc-dist/
+aal-dist/
+bbt-dist/
+netmd-dist/
+atracdenc-work/

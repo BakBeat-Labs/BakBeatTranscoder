@@ -145,24 +145,19 @@ def main() -> int:
                 None,
                 sources,
             )
-            fetch_git(
-                "btbn-ffmpeg",
-                correspondence["ffmpeg_repo"],
-                correspondence["ffmpeg_commit"],
-                correspondence["ffmpeg_branch"],
-                sources,
-            )
             references = Path(correspondence["references"])
             if references.is_file():
                 shutil.copy2(references, sources / "BTBN-SOURCE-REFERENCES.json")
 
-        for patch in platform.get("fork", {}).get("patches", []):
+        for patch in platform.get("patches", []) + platform.get("fork", {}).get("patches", []):
             patch_path = Path(patch)
             if not patch_path.is_file():
                 raise SystemExit(f"missing recorded patch: {patch}")
             shutil.copy2(patch_path, sources / patch_path.name)
         for script in ["scripts/toolchain/verify_toolchain.py", "scripts/toolchain/fetch_sources.py",
-                       "scripts/toolchain/generate_compliance.py", "scripts/toolchain/build_aal.py"]:
+                       "scripts/toolchain/generate_compliance.py", "scripts/toolchain/build_aal.py",
+                       "scripts/toolchain/build_ffmpeg.sh", "scripts/toolchain/build_atracdenc.sh",
+                       "scripts/toolchain/build_bbt.sh"]:
             path = Path(script)
             if path.is_file():
                 shutil.copy2(path, sources / path.name)

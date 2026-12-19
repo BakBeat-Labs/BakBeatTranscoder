@@ -1,0 +1,21 @@
+name: Build NetMD driver helper
+
+# Builds only the Windows NetMD driver helper (libwdi-based) unit. Run this when
+# you bump the libwdi pin or the helper build script.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/scripts/build-netmd-driver.ps1'
+      - 'tools/netmd-driver-installer/**'
+      - 'toolchain/toolchain.lock.json'
+
+jobs:
+  netmd:
+    name: NetMD helper windows-x86_64
+    uses: ./.github/workflows/build/build-netmd.yml
+    with:
+      platform: windows-x86_64
+      runner: windows-latest

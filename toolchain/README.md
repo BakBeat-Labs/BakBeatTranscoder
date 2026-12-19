@@ -22,12 +22,35 @@ python3 scripts/toolchain/verify_toolchain.py --manifest toolchain/toolchain.loc
 python3 scripts/toolchain/verify_toolchain.py --manifest toolchain/toolchain.lock.json \
   --platform macos-arm64 --ffmpeg dist/ffmpeg --ffprobe dist/ffprobe --atracdenc dist/atracdenc \
   --atracdenc-aal dist/atracdenc-aal
-python3 scripts/toolchain/build_aal.py --output dist   # add --osx-arch arm64 on macOS
 python3 scripts/toolchain/generate_compliance.py --manifest toolchain/toolchain.lock.json \
   --platform macos-arm64 --output dist --bin-dir dist
 python3 scripts/toolchain/fetch_sources.py --manifest toolchain/toolchain.lock.json \
   --platform macos-arm64 --output dist-source
 ```
+
+Per-unit build scripts (each reads its pins from `toolchain/toolchain.lock.json`):
+
+```bash
+bash scripts/toolchain/build_ffmpeg.sh linux64|win64|macos-arm64 <output-dir>   # deckard FFmpeg + ffprobe
+bash scripts/toolchain/build_atracdenc.sh <work-dir> <output-dir>              # atracdenc + libsndfile + relink kit
+python3 scripts/toolchain/build_aal.py --output dist  # add --osx-arch arm64 on macOS (atracdenc-aal)
+bash scripts/toolchain/build_bbt.sh macos-arm64|linux-x86_64|windows-x86_64 <output-dir>
+```
+
+Each embedded tool is built, cached, and versioned independently by its own
+workflow so a single tool can be updated without rebuilding the others:
+
+- `.github/workflows/ffmpeg.yml` — deckard FFmpeg (GPL-3.0-or-later, a fork of
+  FFmpeg 9.1 whose own modifications are LGPL-2.1-or-later, combined under GPL)
+- `.github/workflows/atracdenc.yml` — atracdenc (LGPL-2.1) + libsndfile
+- `.github/workflows/atracdenc-aal.yml` — atracdenc-aal (LGPL-2.1-or-later)
+- `.github/workflows/bbt.yml` — the Rust binary (MPL-2.0)
+- `.github/workflows/netmd.yml` — Windows NetMD driver helper (LGPL-3.0-or-later)
+
+Reusable build logic lives in `.github/workflows/build/*.yml`; `test.yml`
+(unsigned) and `deploy.yml` (signed release) assemble the per-unit artifacts and
+run strict distribution validation, compliance generation, and packaging.
+`windows-build.yml` assembles an unsigned Windows archive on demand.
 
 The Windows, macOS, Linux, and downstream packaging jobs must fail closed on any
 manifest or binary mismatch. A successful compilation alone is not a passing

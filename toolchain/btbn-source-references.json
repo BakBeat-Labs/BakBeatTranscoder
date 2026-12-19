@@ -1,9 +1,8 @@
 {
   "build_repo": "https://github.com/FFmpeg-Builds/FFmpeg-Builds.git",
   "build_revision": "451e14d68f79cb7aa7916ff7f50961fc306ffb1f",
-  "build_tag": "autobuild-2026-12-06-12-40",
-  "ffmpeg_version": "n8.1.4-4-g49be4137df",
-  "ffmpeg_branch": "release/8.1",
+  "ffmpeg_version": "9.1-deckard-p9.2",
+  "ffmpeg_branch": "deckard-9.1-p9.2",
   "scripts": {
     "scripts.d/10-mingw-std-threads.sh": {
       "SCRIPT_REPO": "https://github.com/meganz/mingw-std-threads.git",

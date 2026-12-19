@@ -1,0 +1,20 @@
+diff --git a/build.sh b/build.sh
+index d2bb853..7f8af79 100755
+--- a/build.sh
++++ b/build.sh
+@@ -39,12 +39,13 @@ cat <<EOF >"$BUILD_SCRIPT"
+ 
+     git clone --filter=blob:none --branch='$GIT_BRANCH' '$FFMPEG_REPO' ffmpeg
+     cd ffmpeg
++    test "\$(git rev-parse HEAD)" = '1bf97861edf752a3b5a7b9332e4c0ae1f1bccd93'
++    echo '9.1-deckard-p9.2' > FF_VERSION
+ 
+     ./configure --prefix=/ffbuild/prefix --pkg-config-flags="--static" \$FFBUILD_TARGET_FLAGS \$FF_CONFIGURE \
+         --extra-cflags="\$FF_CFLAGS" --extra-cxxflags="\$FF_CXXFLAGS" --extra-libs="\$FF_LIBS" \
+         --extra-ldflags="\$FF_LDFLAGS" --extra-ldexeflags="\$FF_LDEXEFLAGS"'$RPATH_LDEXEFLAGS' \
+-        --cc="\$CC" --cxx="\$CXX" --ar="\$AR" --ranlib="\$RANLIB" --nm="\$NM" \
+-        --extra-version="\$(date +%Y%m%d)" || { cat ffbuild/config.log; exit 1; }
++        --cc="\$CC" --cxx="\$CXX" --ar="\$AR" --ranlib="\$RANLIB" --nm="\$NM" || { cat ffbuild/config.log; exit 1; }
+     make -j\$(nproc) V=1
+     make install install-doc
+ EOF

@@ -9,16 +9,23 @@ PART 1 - BUNDLED EXTERNAL TOOLS
 -------------------------------
 
 1.1 FFmpeg and ffprobe
-Version: 8.1
+Version: 9.1-deckard-p9.2
 License: GPL-3.0-or-later
-Source: https://ffmpeg.org/releases/ffmpeg-8.1.tar.xz
-Source SHA-256: b072aed6871998cce9b36e7774033105ca29e33632be5b6347f3206898e0756a
+Source: https://github.com/timsoret/deckard-ffmpeg.git
+Revision: 1bf97861edf752a3b5a7b9332e4c0ae1f1bccd93
+Source SHA-256: not applicable
 Configuration:
   --enable-static --disable-shared --disable-doc --disable-debug --enable-pthreads --enable-version3 --disable-xlib --disable-libxcb --enable-ffmpeg --enable-ffprobe --enable-ffplay --enable-gpl --enable-libdav1d --enable-libx264 --enable-libx265 --enable-libvpx --enable-libopus --enable-libfreetype --enable-libharfbuzz --enable-libfribidi --enable-libass --enable-libmp3lame --enable-libxvid --enable-libaom --enable-libwebp --enable-libopenjpeg --enable-libtheora --enable-libtwolame --enable-libsoxr --enable-libsnappy --enable-libzimg --enable-libxml2 --enable-libzmq
 
 FFmpeg is invoked as a separate executable. It is not linked into bbt
 or into the BakBeat applications. The full GPL license text is included
 in this directory as GPL-3.0.txt.
+
+The FFmpeg source is deckard-ffmpeg, a fork of upstream FFmpeg 9.1.
+deckard-ffmpeg's own modifications are licensed LGPL-2.1-or-later; they
+are combined into this GPL build under the GNU GPL. Upstream FFmpeg
+source is dual-licensed (LGPL-2.1-or-later or GPL-2.0-or-later) and this
+build is configured with --enable-gpl.
 
 FFmpeg build dependencies statically linked into FFmpeg:
 

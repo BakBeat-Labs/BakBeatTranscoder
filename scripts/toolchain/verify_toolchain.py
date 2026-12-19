@@ -220,6 +220,9 @@ def inspect_ffmpeg(path: Path, manifest: dict) -> dict:
         fail("ffmpeg did not report a configuration line")
 
     ffmpeg = manifest["ffmpeg"]
+    expected_version = f"ffmpeg version {ffmpeg['version']} "
+    if not version.stdout.startswith(expected_version):
+        fail(f"ffmpeg is not the pinned build: expected {expected_version.strip()!r}")
     required_config = ffmpeg.get("required_configure", ffmpeg.get("configure", []))
     for flag in required_config:
         if flag.startswith("--enable-") and flag not in config.split():

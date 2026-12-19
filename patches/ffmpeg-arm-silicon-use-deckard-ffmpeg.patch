@@ -1,0 +1,66 @@
+diff --git a/scripts/build-ffmpeg-suite.sh b/scripts/build-ffmpeg-suite.sh
+index c0a1ce1..7745ef0 100755
+--- a/scripts/build-ffmpeg-suite.sh
++++ b/scripts/build-ffmpeg-suite.sh
+@@ -8,10 +8,10 @@ source "$SCRIPT_DIR/build-common.sh"
+ 
+ NAME="ffmpeg-suite"
+ 
+-# FFmpeg source
+-FFMPEG_VERSION="8.1"
+-FFMPEG_TARBALL="ffmpeg-${FFMPEG_VERSION}.tar.xz"
+-FFMPEG_URL="https://ffmpeg.org/releases/${FFMPEG_TARBALL}"
++# FFmpeg source: deckard-ffmpeg, pinned in BBT's toolchain.lock.json
++FFMPEG_VERSION="9.1-deckard-p9.2"
++FFMPEG_REPO="https://github.com/timsoret/deckard-ffmpeg.git"
++FFMPEG_COMMIT="1bf97861edf752a3b5a7b9332e4c0ae1f1bccd93"
+ FFMPEG_SRC="$SRC/ffmpeg-${FFMPEG_VERSION}"
+ 
+ CONFIG_LOG="$LOGS/ffmpeg-configure.log"
+@@ -53,33 +53,24 @@ fetch_ffmpeg_source() {
+ 
+   kv "Version" "$FFMPEG_VERSION"
+   kv "Source" "$FFMPEG_SRC"
+-  kv "Tarball" "$SRC/$FFMPEG_TARBALL"
+-
+-  if [[ -d "$FFMPEG_SRC" ]]; then
+-    say "source already exists"
+-    done_step "check FFmpeg source"
+-    return 0
++  kv "Repository" "$FFMPEG_REPO"
++  kv "Commit" "$FFMPEG_COMMIT"
++
++  if [[ ! -d "$FFMPEG_SRC/.git" ]]; then
++    say "fetching pinned commit"
++    PATH="$ORIGINAL_PATH" git init -q "$FFMPEG_SRC"
++    PATH="$ORIGINAL_PATH" git -C "$FFMPEG_SRC" fetch -q --depth 1 "$FFMPEG_REPO" "$FFMPEG_COMMIT"
++    PATH="$ORIGINAL_PATH" git -C "$FFMPEG_SRC" checkout -q --detach FETCH_HEAD
+   fi
+ 
+-  say "source not found"
+-  say "fetching $FFMPEG_URL"
+-
+-  cd "$SRC"
+-
+-  if [[ ! -f "$FFMPEG_TARBALL" ]]; then
+-    curl -fL -o "$FFMPEG_TARBALL" "$FFMPEG_URL"
+-  else
+-    say "tarball already exists"
+-  fi
+-
+-  say "extracting $FFMPEG_TARBALL"
+-  tar -xf "$FFMPEG_TARBALL"
+-
+-  if [[ ! -d "$FFMPEG_SRC" ]]; then
+-    fail_step "FFmpeg source extraction failed: $FFMPEG_SRC not found"
++  if [[ "$(PATH="$ORIGINAL_PATH" git -C "$FFMPEG_SRC" rev-parse HEAD)" != "$FFMPEG_COMMIT" ]]; then
++    fail_step "FFmpeg source is not at the pinned commit: $FFMPEG_SRC"
+     exit 1
+   fi
+ 
++  # ffbuild/version.sh reports this instead of a git describe string.
++  printf '%s\n' "$FFMPEG_VERSION" > "$FFMPEG_SRC/FF_VERSION"
++
+   done_step "check FFmpeg source"
+ }
+ 
