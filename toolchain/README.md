@@ -49,15 +49,17 @@ per-unit workflows are triggered manually (`workflow_dispatch`) — pushing to
 - `.github/workflows/bbt.yml` — the Rust binary (MPL-2.0)
 - `.github/workflows/netmd.yml` — Windows NetMD driver helper (LGPL-3.0-or-later)
 
-To rebuild one tool, run its workflow manually (e.g. `bbt.yml`); it rebuilds
-only that unit and updates that unit's cache. `test.yml` (unsigned) and
-`deploy.yml` (signed release) then restore each unit from cache and rebuild only
-the ones whose inputs changed. `deploy.yml` is the only workflow that runs on
-push, and only for `v*.*.*` release tags.
+To test or rebuild one tool, run its workflow manually (e.g. `bbt.yml`); it
+rebuilds only that unit, verifies it, and updates that unit's cache. Test each
+tool on its own before assembling. `assemble.yml` (unsigned) and `deploy.yml`
+(signed release) then assemble the per-unit caches into a full release
+candidate, rebuilding only the units whose inputs changed (or that were never
+built). `deploy.yml` is the only workflow that runs on push, and only for
+`v*.*.*` release tags.
 
 Reusable build logic lives in the top-level `.github/workflows/build-*.yml`
 workflows (GitHub requires reusable workflows directly under `.github/workflows/`,
-not in a subdirectory); `test.yml`
+not in a subdirectory); `assemble.yml`
 (unsigned) and `deploy.yml` (signed release) assemble the per-unit artifacts and
 run strict distribution validation, compliance generation, and packaging.
 `windows-build.yml` assembles an unsigned Windows archive on demand.

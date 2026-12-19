@@ -1,11 +1,16 @@
-name: Test Build
+name: Assemble (unsigned release candidate)
 
-# Manual trigger only — validates the full pipeline before a real release.
-# Builds each embedded tool as an independent, cached unit, assembles the
-# unsigned archives for all platforms, and runs the strict distribution
-# validation, compliance generation, and packaged smoke checks. Artifacts are
-# kept for 3 days. Verify these thoroughly before triggering deploy.yml (which
-# spends signing quota).
+# Manual trigger only. This is NOT a per-tool test — it is the assembler. It
+# pulls every embedded tool from its per-unit cache (rebuilding only a unit
+# whose inputs changed or that was never built), assembles the unsigned
+# archives for all platforms, and runs the strict distribution validation,
+# compliance generation, and packaged smoke checks on the finished bundle.
+#
+# To test a single tool, run its own workflow first (ffmpeg.yml, atracdenc.yml,
+# atracdenc-aal.yml, bbt.yml, netmd.yml) and confirm it passes before assembling
+# here. Assemble only when you are ready to validate a full release candidate,
+# and only after deploy.yml will actually consume it (deploy spends signing
+# quota).
 
 on:
   workflow_dispatch:

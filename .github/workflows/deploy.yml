@@ -4,7 +4,7 @@ name: Build, Sign, and Release
 # or manually via the "Run workflow" button (no tag needed — it creates one for
 # you from the version you type in). Assembles the per-unit build artifacts,
 # validates, signs/notarizes (macOS), GPG-signs (Linux), packages, and publishes
-# a GitHub Release. Only run after test.yml has validated the unsigned builds.
+# a GitHub Release. Only run after assemble.yml has validated the unsigned builds.
 
 on:
   push:
