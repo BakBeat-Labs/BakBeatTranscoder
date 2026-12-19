@@ -84,6 +84,7 @@ pub struct TranscodeArgs {
     pub media: CliMediaType,
 
     /// Output audio codec. `--codec` is kept as the short caller-facing alias.
+    /// ATRAC Advanced Lossless is `aalp` or `aal3` (OMA container).
     #[arg(long, alias = "audio-codec")]
     pub codec: Option<String>,
 
@@ -100,7 +101,8 @@ pub struct TranscodeArgs {
     #[arg(long)]
     pub bitrate: Option<u32>,
 
-    /// Explicitly requested audio codec profile (e.g. `aac_low` / `LC`).
+    /// Explicitly requested audio codec profile (e.g. `aac_low`, `LC`,
+    /// `aalp-352`, `aal3-132`).
     #[arg(long)]
     pub audio_profile: Option<String>,
 
@@ -218,6 +220,7 @@ pub struct PlanArgs {
     pub media: CliMediaType,
 
     /// Output audio codec. `--codec` is kept as the short caller-facing alias.
+    /// ATRAC Advanced Lossless is `aalp` or `aal3` (OMA container).
     #[arg(long, alias = "audio-codec")]
     pub codec: Option<String>,
 
@@ -233,7 +236,8 @@ pub struct PlanArgs {
     #[arg(long)]
     pub bitrate: Option<u32>,
 
-    /// Explicitly requested audio codec profile (e.g. `aac_low` / `LC`).
+    /// Explicitly requested audio codec profile (e.g. `aac_low`, `LC`,
+    /// `aalp-352`, `aal3-132`).
     #[arg(long)]
     pub audio_profile: Option<String>,
 

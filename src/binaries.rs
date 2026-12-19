@@ -13,7 +13,7 @@
 //!       ↓ subprocess call only — clean boundary
 //!   bbt (MPL-2.0) ← LGPL compliance sits here, not in BakBeat
 //!       ↓ subprocess calls
-//!   ffmpeg / ffprobe / atracdenc (LGPL)
+//!   ffmpeg / ffprobe / atracdenc / atracdenc-aal (GPL / LGPL)
 //!
 //! BakBeat ships `bbt` and nothing else. All LGPL tooling is bbt's
 //! responsibility. BakBeat has no LGPL exposure because it never directly
@@ -48,11 +48,17 @@ pub fn find_atracdenc() -> Option<PathBuf> {
         .or_else(|| find_tool("atracenc", "BBT_ATRACENC_PATH"))
 }
 
+/// Locate the ATRAC Advanced Lossless encoder/decoder (AtracDEnc-AAL, LGPL).
+pub fn find_atracdenc_aal() -> Option<PathBuf> {
+    find_tool("atracdenc-aal", "BBT_ATRACDENC_AAL_PATH")
+}
+
 /// Resolved paths for all external tools. Used by `bbt check`.
 pub struct BinaryPaths {
     pub ffmpeg: Option<PathBuf>,
     pub ffprobe: Option<PathBuf>,
     pub atracdenc: Option<PathBuf>,
+    pub atracdenc_aal: Option<PathBuf>,
 }
 
 impl BinaryPaths {
@@ -61,6 +67,7 @@ impl BinaryPaths {
             ffmpeg: find_ffmpeg(),
             ffprobe: find_ffprobe(),
             atracdenc: find_atracdenc(),
+            atracdenc_aal: find_atracdenc_aal(),
         }
     }
 }

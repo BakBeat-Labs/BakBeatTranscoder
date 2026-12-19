@@ -271,6 +271,23 @@ def inspect_tool(path: Path, name: str) -> dict:
     return {"path": str(path), "sha256": sha256(path), "help_exit": result.returncode}
 
 
+def inspect_aal(path: Path, entry: dict) -> dict:
+    """AtracDEnc-AAL must be the locked version and offer all ten profiles."""
+    if not path.is_file():
+        fail(f"atracdenc-aal binary not found: {path}")
+    version = run([str(path), "--version"])
+    expected = f"AtracDEnc-AAL {entry['version']}"
+    if version.returncode != 0 or version.stdout.strip() != expected:
+        fail(f"atracdenc-aal: expected {expected!r}, got {version.stdout.strip()!r}")
+    listing = run([str(path), "--list-profiles"])
+    profiles = {line.split()[0] for line in listing.stdout.splitlines()[1:] if line.split()}
+    required = {"aal3-132"} | {f"aalp-{rate}" for rate in (48, 64, 96, 128, 160, 192, 256, 320, 352)}
+    if listing.returncode != 0 or profiles != required:
+        fail("atracdenc-aal does not report exactly the ten AAL profiles")
+    check_linkage(path, "atracdenc-aal")
+    return {"path": str(path), "sha256": sha256(path), "version": expected, "profiles": sorted(profiles)}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--manifest", default="toolchain/toolchain.lock.json")
@@ -278,6 +295,7 @@ def main() -> int:
     parser.add_argument("--ffmpeg")
     parser.add_argument("--ffprobe")
     parser.add_argument("--atracdenc")
+    parser.add_argument("--atracdenc-aal")
     parser.add_argument("--bbt")
     parser.add_argument("--json-out")
     parser.add_argument("--manifest-only", action="store_true")
@@ -306,6 +324,11 @@ def main() -> int:
             report["ffprobe"] = {"path": args.ffprobe, "sha256": sha256(Path(args.ffprobe))}
         if args.atracdenc:
             report["atracdenc"] = inspect_tool(Path(args.atracdenc), "atracdenc")
+        aal_entry = manifest.get("tools", {}).get("atracdenc-aal")
+        if aal_entry:
+            if not args.atracdenc_aal:
+                fail("--atracdenc-aal is required by the locked toolchain")
+            report["atracdenc_aal"] = inspect_aal(Path(args.atracdenc_aal), aal_entry)
         if args.bbt:
             report["bbt"] = {"path": args.bbt, "sha256": sha256(Path(args.bbt))}
         expected = (platform_record or {}).get("binaries", {})
@@ -313,6 +336,7 @@ def main() -> int:
             "ffmpeg": args.ffmpeg,
             "ffprobe": args.ffprobe,
             "atracdenc": args.atracdenc,
+            "atracdenc-aal": args.atracdenc_aal,
             "bbt": args.bbt,
         }
         for name, expected_hash in expected.items():

@@ -14,7 +14,7 @@ License: GPL-3.0-or-later
 Source: https://ffmpeg.org/releases/ffmpeg-8.1.tar.xz
 Source SHA-256: b072aed6871998cce9b36e7774033105ca29e33632be5b6347f3206898e0756a
 Configuration:
-  --enable-static --disable-shared --disable-doc --disable-debug --enable-pthreads --enable-version3 --disable-xlib --disable-libxcb --enable-ffmpeg --enable-ffprobe --enable-ffplay --enable-gpl --enable-libdav1d --enable-libx264 --enable-libx265 --enable-libvpx --enable-libopus --enable-libfreetype --enable-libharfbuzz --enable-libfribidi --enable-libass --enable-libmp3lame --enable-libxvid --enable-libwebp --enable-libopenjpeg --enable-libtheora --enable-libtwolame --enable-libsoxr --enable-libsnappy --enable-libzimg --enable-libxml2 --enable-libzmq
+  --enable-static --disable-shared --disable-doc --disable-debug --enable-pthreads --enable-version3 --disable-xlib --disable-libxcb --enable-ffmpeg --enable-ffprobe --enable-ffplay --enable-gpl --enable-libdav1d --enable-libx264 --enable-libx265 --enable-libvpx --enable-libopus --enable-libfreetype --enable-libharfbuzz --enable-libfribidi --enable-libass --enable-libmp3lame --enable-libxvid --enable-libaom --enable-libwebp --enable-libopenjpeg --enable-libtheora --enable-libtwolame --enable-libsoxr --enable-libsnappy --enable-libzimg --enable-libxml2 --enable-libzmq
 
 FFmpeg is invoked as a separate executable. It is not linked into bbt
 or into the BakBeat applications. The full GPL license text is included
@@ -204,12 +204,31 @@ FFmpeg build dependencies statically linked into FFmpeg:
     Archive SHA-256: not applicable
     Relationship: statically linked into FFmpeg
 
+  aom
+    License: BSD-2-Clause
+    Source: https://aomedia.googlesource.com/aom
+    Revision: 10aece4157eb79315da205f39e19bf6ab3ee30d0
+    Archive SHA-256: not applicable
+    Relationship: statically linked into FFmpeg
+
 1.x atracdenc
 License: LGPL-2.1
 Source: https://github.com/dcherednik/atracdenc.git
-Revision: ec98d6e3fa68565ffd524b869ee7d7918b7d52e7
+Revision: cb170709f836cb43dc0312455188c791159d81dc
 Relationship: separate executable invoked by bbt
 Static dependencies: libsndfile
+
+1.x atracdenc-aal
+License: LGPL-2.1-or-later
+Source: https://github.com/Solari0225/AtracDEnc-AAL/releases/download/v0.5.0/AtracDEnc-AAL-v0.5.0-source.zip
+Revision: archive
+Relationship: separate executable invoked by bbt
+Source SHA-256: dfdb2e99cb8919ea694e28c3f6b404768ef78602dcb4e87c6a91f0fe3f3533b5
+Upstream: https://github.com/Solari0225/AtracDEnc-AAL commit b5d09e7cf7a797e645c6ed5135536da240277450
+AtracDEnc-AAL by Solari0225, developed on top of AtracDEnc by dcherednik and contributors (LGPL-2.1-or-later).
+Includes KISS FFT, Copyright (c) 2003-2010 Mark Borgerding (BSD-3-Clause).
+Includes Musepack- and FFmpeg-derived numerical tables and reference code (LGPL).
+Full upstream notices: notices/AtracDEnc-AAL/.
 
 1.x libsndfile
 License: LGPL-2.1-or-later

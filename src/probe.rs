@@ -27,6 +27,7 @@ use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::{MetadataOptions, StandardTagKey, Value};
 use symphonia::core::probe::Hint;
 
+use crate::aal;
 use crate::binaries;
 use crate::mp4_aac::{self, AudiobookFacts};
 use crate::spec::TranscodeSpec;
@@ -158,6 +159,29 @@ impl MediaInfo {
         use crate::graph::MediaType;
         use crate::mp4_aac::{containers_match_audiobook, is_zero_priming_aac_m4b_target};
         match (self, &spec.media_type) {
+            // AAL files are lossless: they match unless the caller names a
+            // different core profile (by name or by core bitrate).
+            (MediaInfo::Audio(a), MediaType::Audio) if aal::is_aal_codec(&spec.audio_codec) => {
+                let profile_matches = (spec.audio_profile.is_none()
+                    && spec.audio_bitrate_kbps.is_none())
+                    || aal::requested_profile(
+                        &spec.audio_codec,
+                        spec.audio_profile.as_deref(),
+                        spec.audio_bitrate_kbps,
+                    )
+                    .is_ok_and(|p| a.profile.as_deref() == Some(p.id));
+                a.codec == spec.audio_codec
+                    && a.detected_container.as_deref() == Some(spec.container.as_str())
+                    && a.container.eq_ignore_ascii_case(&spec.extension)
+                    && spec
+                        .sample_rate_hz
+                        .map_or(true, |rate| a.sample_rate_hz == Some(rate))
+                    && spec.channels.map_or(true, |c| a.channels == Some(c))
+                    && spec
+                        .audio_bit_depth
+                        .map_or(true, |bits| a.bits_per_sample == Some(bits))
+                    && profile_matches
+            }
             (MediaInfo::Audio(a), MediaType::Audio) => {
                 if !a.codec.eq_ignore_ascii_case(&spec.audio_codec)
                     || spec
@@ -448,6 +472,10 @@ fn probe_audio_file_native(
         .context("reading file metadata")?
         .len();
 
+    if let Some(file) = aal::inspect(path)? {
+        return Ok(aal_audio_info(path, file_size, &file));
+    }
+
     let src = File::open(path).context("opening audio file")?;
     let mss = MediaSourceStream::new(Box::new(src), Default::default());
 
@@ -580,6 +608,28 @@ fn probe_audio_file_native(
         has_chapters,
         tags,
     })
+}
+
+/// Symphonia has no OMA demuxer, so AAL facts come from BBT's header reader.
+fn aal_audio_info(path: &Path, file_size: u64, file: &aal::AalFile) -> AudioInfo {
+    let duration_secs = file.sample_frames as f64 / f64::from(aal::SAMPLE_RATE_HZ);
+    AudioInfo {
+        path: path.to_owned(),
+        container: extension_lowercase(path),
+        detected_container: Some("oma".to_string()),
+        codec: file.profile.codec.to_string(),
+        sample_rate_hz: Some(aal::SAMPLE_RATE_HZ),
+        channels: Some(aal::CHANNELS),
+        bits_per_sample: Some(aal::BITS_PER_SAMPLE),
+        duration_secs: Some(duration_secs),
+        n_frames: Some(file.sample_frames),
+        bitrate_kbps: Some(((file_size as f64 * 8.0) / duration_secs / 1000.0) as u32),
+        has_artwork: false,
+        profile: Some(file.profile.id.to_string()),
+        priming_samples: None,
+        has_chapters: false,
+        tags: BTreeMap::new(),
+    }
 }
 
 /// Structured audiobook probe for BakBeat copy-vs-create. Not a raw ffprobe dump.

@@ -94,6 +94,12 @@ jobs:
           }
           Copy-Item $bin.FullName dist\atracdenc.exe
 
+      - name: Build atracdenc-aal
+        shell: pwsh
+        run: |
+          python scripts/toolchain/build_aal.py --output dist
+          if ($LASTEXITCODE -ne 0) { throw "atracdenc-aal build failed" }
+
       # ── Distribution validation ────────────────────────────────────────────
       # Validate after all Windows companion binaries are staged and before
       # packaging. The strict suite uses dist\ffmpeg.exe, dist\ffprobe.exe,
@@ -122,6 +128,7 @@ jobs:
             --ffmpeg dist/ffmpeg.exe `
             --ffprobe dist/ffprobe.exe `
             --atracdenc dist/atracdenc.exe `
+            --atracdenc-aal dist/atracdenc-aal.exe `
             --bbt dist/bbt.exe `
             --json-out dist/toolchain-verification.json
 
@@ -132,6 +139,7 @@ jobs:
           BBT_FFMPEG_PATH: ${{ github.workspace }}\dist\ffmpeg.exe
           BBT_FFPROBE_PATH: ${{ github.workspace }}\dist\ffprobe.exe
           BBT_ATRACDENC_PATH: ${{ github.workspace }}\dist\atracdenc.exe
+          BBT_ATRACDENC_AAL_PATH: ${{ github.workspace }}\dist\atracdenc-aal.exe
         run: |
           $env:PATH = "${{ github.workspace }}\dist;$env:PATH"
           cargo test --locked -- --nocapture

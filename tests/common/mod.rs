@@ -10,6 +10,7 @@
 //! - `BBT_FFMPEG_PATH`
 //! - `BBT_FFPROBE_PATH`
 //! - `BBT_ATRACDENC_PATH`
+//! - `BBT_ATRACDENC_AAL_PATH`
 //!
 //! Ordinary development runs may use tools from `PATH`. Distribution
 //! validation is opt-in and strict:
@@ -39,6 +40,7 @@ pub struct Toolchain {
     pub ffmpeg: PathBuf,
     pub ffprobe: PathBuf,
     pub atracdenc: Option<PathBuf>,
+    pub atracdenc_aal: Option<PathBuf>,
     pub strict: bool,
 }
 
@@ -106,10 +108,22 @@ impl Toolchain {
             None => tool_from_path("atracdenc").ok(),
         };
 
+        let atracdenc_aal = match tool_override("atracdenc-aal", "BBT_ATRACDENC_AAL_PATH")? {
+            Some(path) => Some(path),
+            None if strict => {
+                return Err(ToolchainError::missing_required(
+                    "atracdenc-aal",
+                    "BBT_ATRACDENC_AAL_PATH",
+                ))
+            }
+            None => tool_from_path("atracdenc-aal").ok(),
+        };
+
         let toolchain = Self {
             ffmpeg,
             ffprobe,
             atracdenc,
+            atracdenc_aal,
             strict,
         };
         toolchain.report_selection_once();
@@ -131,6 +145,14 @@ impl Toolchain {
             }
             None => {
                 command.env_remove("BBT_ATRACDENC_PATH");
+            }
+        }
+        match &self.atracdenc_aal {
+            Some(path) => {
+                command.env("BBT_ATRACDENC_AAL_PATH", path);
+            }
+            None => {
+                command.env_remove("BBT_ATRACDENC_AAL_PATH");
             }
         }
         command
@@ -211,6 +233,7 @@ impl Toolchain {
             ("ffmpeg", Some(&self.ffmpeg)),
             ("ffprobe", Some(&self.ffprobe)),
             ("atracdenc", self.atracdenc.as_ref()),
+            ("atracdenc-aal", self.atracdenc_aal.as_ref()),
         ] {
             match path {
                 Some(path) => {
@@ -224,6 +247,12 @@ impl Toolchain {
             }
         }
 
+        if let Some(path) = &self.atracdenc_aal {
+            eprintln!(
+                "[bbt-tests] atracdenc-aal version: {}",
+                command_text(Command::new(path).arg("--version"))
+            );
+        }
         eprintln!(
             "[bbt-tests] ffmpeg version/config:\n{}",
             command_text(&mut self.ffmpeg().arg("-version"))

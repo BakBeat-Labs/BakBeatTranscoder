@@ -22,5 +22,12 @@ atracdenc is LGPL-2.1 and statically links libsndfile 1.2.2 (LGPL-2.1-or-later).
 The atracdenc and libsndfile sources and build scripts are included in the
 corresponding source archive.
 
+atracdenc-aal (AtracDEnc-AAL, developed on top of AtracDEnc) is
+LGPL-2.1-or-later. It is a separate executable built from the unmodified,
+checksum-pinned release source, which the corresponding source archive
+contains together with scripts/toolchain/build_aal.py. To replace it,
+modify that source, rebuild it, and put the result beside bbt or point
+BBT_ATRACDENC_AAL_PATH at it.
+
 No statement in this file is a legal opinion. Distribution-specific
 approval remains an owner decision where the terms are not settled.

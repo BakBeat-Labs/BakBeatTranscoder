@@ -326,6 +326,22 @@
       ],
       "relationship": "separate executable invoked by bbt"
     },
+    "atracdenc-aal": {
+      "version": "0.5.0",
+      "source": "https://github.com/Solari0225/AtracDEnc-AAL/releases/download/v0.5.0/AtracDEnc-AAL-v0.5.0-source.zip",
+      "source_sha256": "dfdb2e99cb8919ea694e28c3f6b404768ef78602dcb4e87c6a91f0fe3f3533b5",
+      "upstream_repository": "https://github.com/Solari0225/AtracDEnc-AAL",
+      "upstream_commit": "b5d09e7cf7a797e645c6ed5135536da240277450",
+      "license": "LGPL-2.1-or-later",
+      "license_text": "licenses/LGPL-2.1.txt",
+      "relationship": "separate executable invoked by bbt",
+      "attribution": [
+        "AtracDEnc-AAL by Solari0225, developed on top of AtracDEnc by dcherednik and contributors (LGPL-2.1-or-later).",
+        "Includes KISS FFT, Copyright (c) 2003-2010 Mark Borgerding (BSD-3-Clause).",
+        "Includes Musepack- and FFmpeg-derived numerical tables and reference code (LGPL).",
+        "Full upstream notices: notices/AtracDEnc-AAL/."
+      ]
+    },
     "libsndfile": {
       "version": "1.2.2",
       "source": "https://github.com/libsndfile/libsndfile.git",

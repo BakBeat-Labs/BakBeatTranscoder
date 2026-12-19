@@ -233,6 +233,12 @@ pub(crate) fn sample_format_for_audio_bit_depth(
                 "codec 'alac' supports --bit-depth 16 or 24, not {bits}"
             )),
         },
+        "aal3" | "aalp" => match bits {
+            16 => Ok("s16"),
+            _ => Err(format!(
+                "codec '{codec}' is 16-bit only; requested --bit-depth {bits}"
+            )),
+        },
         "pcm_s16le" => match bits {
             16 => Ok("s16"),
             _ => Err(format!(
@@ -400,6 +406,36 @@ mod tests {
         params.audio_profile = Some("aac_low".to_string());
         let json = serde_json::to_value(&params).unwrap();
         assert_eq!(json["audio_profile"], "aac_low");
+    }
+
+    #[test]
+    fn hash_survives_reload_of_a_52759_sample_duration() {
+        let graph = ExecutionGraph::new(vec![ExecutionNode {
+            id: Uuid::new_v4(),
+            sequence: 0,
+            input_path: "in.wav".into(),
+            input: SourceFingerprint {
+                size_bytes: 1,
+                modified_at: Utc::now(),
+                duration_secs: Some(52_759.0 / 44_100.0),
+                codec_summary: "pcm_s16le".to_string(),
+            },
+            output_path: "out.flac".into(),
+            adapter: "ffmpeg".to_string(),
+            params: params(),
+        }]);
+
+        // Two generations: graph file, then the copy embedded in a manifest.
+        let mut json = serde_json::to_string_pretty(&graph).unwrap();
+        for _ in 0..2 {
+            let loaded: ExecutionGraph = serde_json::from_str(&json).unwrap();
+            assert!(loaded.verify_hash());
+            assert_eq!(
+                loaded.nodes[0].input.duration_secs,
+                graph.nodes[0].input.duration_secs
+            );
+            json = serde_json::to_string_pretty(&loaded).unwrap();
+        }
     }
 
     #[test]

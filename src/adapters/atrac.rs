@@ -15,6 +15,7 @@
 //!   atrac1  (MD SP)  → .aea  (raw ATRAC1 data, ~292 kbps)
 //!   atrac3  (MD LP2) → .oma  (ATRAC3, 132 kbps)
 //!   atrac3  (MD LP4) → .oma  (ATRAC3, 66 kbps)
+//!   atrac3p          → .oma  (ATRAC3plus, atracdenc builds with `atrac3plus` only)
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -34,12 +35,17 @@ pub struct AtracAdapter {
     atracenc: Option<PathBuf>,
     /// FFmpeg binary — required for the decode-to-WAV step
     ffmpeg: Option<PathBuf>,
+    /// Whether the selected encoder can produce ATRAC3plus.
+    atrac3plus: bool,
 }
 
 impl AtracAdapter {
     pub fn detect() -> Self {
+        let atracdenc = binaries::find_atracdenc();
+        let atrac3plus = atracdenc.as_deref().is_some_and(probe_atrac3plus);
         Self {
-            atracdenc: binaries::find_atracdenc(),
+            atrac3plus,
+            atracdenc,
             atracenc: None, // find_atracdenc() already checks atracenc as fallback
             ffmpeg: binaries::find_ffmpeg(),
         }
@@ -138,7 +144,11 @@ impl AtracAdapter {
 
 impl EncoderAdapter for AtracAdapter {
     fn supported_output_codecs(&self) -> &[&str] {
-        &["atrac1", "atrac3", "atrac3p"]
+        if self.atrac3plus {
+            &["atrac1", "atrac3", "atrac3p"]
+        } else {
+            &["atrac1", "atrac3"]
+        }
     }
 
     fn is_available(&self) -> bool {
@@ -186,6 +196,20 @@ enum AtracTool {
     Atracenc,
 }
 
+/// Ask the selected encoder whether it offers ATRAC3plus. Older atracdenc
+/// builds and the Sony atracenc fallback do not.
+fn probe_atrac3plus(binary: &std::path::Path) -> bool {
+    // The exit status is ignored: only the usage text matters.
+    Command::new(binary)
+        .arg("--help")
+        .output()
+        .is_ok_and(|out| help_lists_atrac3plus(&out.stdout) || help_lists_atrac3plus(&out.stderr))
+}
+
+fn help_lists_atrac3plus(help: &[u8]) -> bool {
+    String::from_utf8_lossy(help).contains("atrac3plus")
+}
+
 /// Build args for the atracdenc open-source encoder.
 /// https://github.com/dcherednik/atracdenc
 fn build_atracdenc_args(
@@ -212,6 +236,10 @@ fn build_atracdenc_args(
                     args.extend(["--bitrate".into(), "64".into()]);
                 }
             }
+        }
+        // Writes an OMA container; the encoder has no bitrate option.
+        "atrac3p" => {
+            args.extend(["-e".into(), "atrac3plus".into()]);
         }
         other => return Err(AdapterError::UnsupportedCodec(other.to_string())),
     }
@@ -271,6 +299,30 @@ mod tests {
     fn lp2_no_bitrate_hint_passes_no_bitrate_flag() {
         let args = atracdenc_args("atrac3", None);
         assert_eq!(bitrate_arg(&args), None);
+    }
+
+    #[test]
+    fn atrac3p_uses_the_atrac3plus_encoder() {
+        let args = atracdenc_args("atrac3p", None);
+        assert_eq!(args[..2], ["-e", "atrac3plus"]);
+        assert_eq!(bitrate_arg(&args), None);
+    }
+
+    #[test]
+    fn atrac3p_is_advertised_only_when_the_encoder_offers_it() {
+        assert!(help_lists_atrac3plus(b"{atrac1 | atrac3 | atrac3plus}"));
+        assert!(!help_lists_atrac3plus(b"{atrac1 | atrac3 | atrac3_lp}"));
+
+        let mut adapter = AtracAdapter {
+            atracdenc: None,
+            atracenc: None,
+            ffmpeg: None,
+            atrac3plus: false,
+        };
+        assert!(!adapter.is_codec_available("atrac3p"));
+        assert!(adapter.is_codec_available("atrac3"));
+        adapter.atrac3plus = true;
+        assert!(adapter.is_codec_available("atrac3p"));
     }
 
     #[test]

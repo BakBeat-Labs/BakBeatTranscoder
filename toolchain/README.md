@@ -20,7 +20,9 @@ Commands:
 ```bash
 python3 scripts/toolchain/verify_toolchain.py --manifest toolchain/toolchain.lock.json --manifest-only
 python3 scripts/toolchain/verify_toolchain.py --manifest toolchain/toolchain.lock.json \
-  --platform macos-arm64 --ffmpeg dist/ffmpeg --ffprobe dist/ffprobe --atracdenc dist/atracdenc
+  --platform macos-arm64 --ffmpeg dist/ffmpeg --ffprobe dist/ffprobe --atracdenc dist/atracdenc \
+  --atracdenc-aal dist/atracdenc-aal
+python3 scripts/toolchain/build_aal.py --output dist   # add --osx-arch arm64 on macOS
 python3 scripts/toolchain/generate_compliance.py --manifest toolchain/toolchain.lock.json \
   --platform macos-arm64 --output dist --bin-dir dist
 python3 scripts/toolchain/fetch_sources.py --manifest toolchain/toolchain.lock.json \

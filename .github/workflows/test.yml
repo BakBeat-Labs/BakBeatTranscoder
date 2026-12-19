@@ -226,6 +226,15 @@ jobs:
           cp "$BIN" dist/atracdenc
           chmod +x dist/atracdenc
 
+      # ── Build AtracDEnc-AAL (ATRAC Advanced Lossless) ──────────────────────
+      # Checksum-pinned release source; runs the upstream test suite.
+
+      - name: Build atracdenc-aal
+        run: |
+          python3 scripts/toolchain/build_aal.py \
+            --output dist \
+            ${{ matrix.platform == 'macos-arm64' && '--osx-arch arm64 --osx-deployment-target 26.0' || '' }}
+
       # ── Distribution validation ────────────────────────────────────────────
       # Run after the production companion binaries are staged and before the
       # archive is created. The strict suite uses dist/ffmpeg, dist/ffprobe,
@@ -331,6 +340,7 @@ jobs:
             --ffmpeg dist/ffmpeg \
             --ffprobe dist/ffprobe \
             --atracdenc dist/atracdenc \
+            --atracdenc-aal dist/atracdenc-aal \
             --bbt dist/bbt \
             --json-out dist/toolchain-verification.json
 
@@ -340,6 +350,7 @@ jobs:
           BBT_FFMPEG_PATH: ${{ github.workspace }}/dist/ffmpeg
           BBT_FFPROBE_PATH: ${{ github.workspace }}/dist/ffprobe
           BBT_ATRACDENC_PATH: ${{ github.workspace }}/dist/atracdenc
+          BBT_ATRACDENC_AAL_PATH: ${{ github.workspace }}/dist/atracdenc-aal
         run: |
           export PATH="$PWD/dist:$PATH"
           cargo test --locked -- --nocapture

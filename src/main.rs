@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+mod aal;
 mod adapters;
 mod audiobook_merge;
 mod binaries;
@@ -712,11 +713,22 @@ fn cmd_check(json: bool) -> Result<()> {
     let bins = binaries::BinaryPaths::detect();
     let caps = resolver::ResolvedCapabilities::detect();
 
+    let aal_report = bins.atracdenc_aal.as_deref().and_then(aal::tool_report);
+
     if json {
         let info: serde_json::Value = serde_json::json!({
             "ffmpeg":    { "available": bins.ffmpeg.is_some(),   "path": bins.ffmpeg },
             "ffprobe":   { "available": bins.ffprobe.is_some(),  "path": bins.ffprobe },
             "atracdenc": { "available": bins.atracdenc.is_some(),"path": bins.atracdenc },
+            "atracdenc_aal": {
+                "available": aal_report.is_some(),
+                "path": bins.atracdenc_aal,
+                "version": aal_report.as_ref().map(|r| &r.version),
+                // Encoding also needs ffmpeg to prepare PCM input.
+                "encode": caps.has_adapter("aal"),
+                "decode": aal_report.is_some(),
+                "profiles": aal_report.as_ref().map(|r| &r.profiles),
+            },
         });
         println!("{}", serde_json::to_string_pretty(&info)?);
     } else {
@@ -728,6 +740,7 @@ fn cmd_check(json: bool) -> Result<()> {
         show("ffmpeg", &bins.ffmpeg);
         show("ffprobe", &bins.ffprobe);
         show("atracdenc", &bins.atracdenc);
+        show("atracdenc-aal", &bins.atracdenc_aal);
         println!("\nEncoder adapters:");
         for (name, adapter) in &caps.adapters {
             println!(
@@ -735,10 +748,17 @@ fn cmd_check(json: bool) -> Result<()> {
                 adapter.supported_output_codecs().join(", ")
             );
         }
-        for name in ["ffmpeg", "atrac"] {
+        for name in ["ffmpeg", "atrac", "aal"] {
             if !caps.adapters.contains_key(name) {
                 println!("  {name}: not available");
             }
+        }
+        if let Some(report) = &aal_report {
+            println!(
+                "\nATRAC Advanced Lossless (AtracDEnc-AAL {}):\n  decode: available\n  profiles: {}",
+                report.version,
+                report.profiles.join(", ")
+            );
         }
     }
 
@@ -820,8 +840,14 @@ fn resolve_transcode_spec(
             "--bit-depth is only supported for audio output requests"
         ));
     }
-    // container defaults to codec (e.g. --codec mp3 → container "mp3")
-    let container = container.as_deref().unwrap_or(codec);
+    // container defaults to codec (e.g. --codec mp3 → container "mp3"),
+    // except AAL and ATRAC3plus, which are carried in OMA.
+    let default_container = if aal::is_aal_codec(codec) || codec == "atrac3p" {
+        "oma"
+    } else {
+        codec
+    };
+    let container = container.as_deref().unwrap_or(default_container);
     // extension defaults to container (e.g. container "m4a" → extension "m4a")
     let extension = extension.as_deref().unwrap_or(container);
 
@@ -878,7 +904,11 @@ fn expand_inputs(inputs: &[PathBuf]) -> Result<Vec<PathBuf>> {
                     .and_then(|e| e.to_str())
                     .unwrap_or("")
                     .to_lowercase();
-                if MEDIA_EXTENSIONS.contains(&ext.as_str()) {
+                // .oma/.aa3 are picked up only when they are AAL; other
+                // ATRAC files cannot be probed and stay excluded.
+                let is_aal = matches!(ext.as_str(), "oma" | "aa3")
+                    && !matches!(aal::inspect(&entry), Ok(None));
+                if is_aal || MEDIA_EXTENSIONS.contains(&ext.as_str()) {
                     files.push(entry);
                 }
             }

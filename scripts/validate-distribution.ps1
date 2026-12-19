@@ -2,8 +2,8 @@
 #
 # Usage: pwsh -NoProfile -File scripts/validate-distribution.ps1 -Dist dist
 #
-# The directory must contain bbt.exe, ffmpeg.exe, ffprobe.exe, and
-# atracdenc.exe beside each other. BBT environment overrides are cleared so
+# The directory must contain bbt.exe, ffmpeg.exe, ffprobe.exe, atracdenc.exe,
+# and atracdenc-aal.exe beside each other. BBT environment overrides are cleared so
 # executable-relative discovery is exercised.
 
 param(
@@ -14,14 +14,14 @@ $ErrorActionPreference = "Stop"
 $Dist = (Resolve-Path $Dist).Path
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 
-foreach ($tool in @("bbt.exe", "ffmpeg.exe", "ffprobe.exe", "atracdenc.exe")) {
+foreach ($tool in @("bbt.exe", "ffmpeg.exe", "ffprobe.exe", "atracdenc.exe", "atracdenc-aal.exe")) {
     $path = Join-Path $Dist $tool
     if (-not (Test-Path $path -PathType Leaf)) {
         throw "missing executable: $path"
     }
 }
 
-foreach ($required in @("LICENSE", "THIRD-PARTY-LICENSES", "SOURCE-OFFER.md", "GPL-3.0.txt", "LGPL-2.1.txt", "LGPL-3.0.txt")) {
+foreach ($required in @("LICENSE", "THIRD-PARTY-LICENSES", "SOURCE-OFFER.md", "GPL-3.0.txt", "LGPL-2.1.txt", "LGPL-3.0.txt", "notices/AtracDEnc-AAL/THIRD-PARTY-NOTICES.txt")) {
     $path = Join-Path $Dist $required
     if (-not (Test-Path $path -PathType Leaf)) {
         throw "missing compliance file: $path"
@@ -35,6 +35,7 @@ Remove-Item Env:BBT_FFMPEG_PATH -ErrorAction SilentlyContinue
 Remove-Item Env:BBT_FFPROBE_PATH -ErrorAction SilentlyContinue
 Remove-Item Env:BBT_ATRACDENC_PATH -ErrorAction SilentlyContinue
 Remove-Item Env:BBT_ATRACENC_PATH -ErrorAction SilentlyContinue
+Remove-Item Env:BBT_ATRACDENC_AAL_PATH -ErrorAction SilentlyContinue
 
 $Work = Join-Path ([System.IO.Path]::GetTempPath()) ("bbt-packaged-smoke-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $Work | Out-Null
@@ -47,7 +48,7 @@ try {
     $revision = try { (git -C $RepoRoot rev-parse HEAD) } catch { "unavailable" }
     Write-Host "source revision: $revision"
 
-    foreach ($tool in @("bbt.exe", "ffmpeg.exe", "ffprobe.exe", "atracdenc.exe")) {
+    foreach ($tool in @("bbt.exe", "ffmpeg.exe", "ffprobe.exe", "atracdenc.exe", "atracdenc-aal.exe")) {
         $path = Join-Path $Dist $tool
         $hash = (Get-FileHash -Algorithm SHA256 $path).Hash.ToLowerInvariant()
         Write-Host "${tool}: $path"
@@ -80,7 +81,7 @@ try {
     & (Join-Path $Dist "bbt.exe") check --json | Out-File -Encoding utf8 $checkPath
     if ($LASTEXITCODE -ne 0) { throw "bbt check failed" }
     $check = Get-Content -Raw $checkPath | ConvertFrom-Json
-    foreach ($pair in @(@("ffmpeg", "ffmpeg.exe"), @("ffprobe", "ffprobe.exe"), @("atracdenc", "atracdenc.exe"))) {
+    foreach ($pair in @(@("ffmpeg", "ffmpeg.exe"), @("ffprobe", "ffprobe.exe"), @("atracdenc", "atracdenc.exe"), @("atracdenc_aal", "atracdenc-aal.exe"))) {
         $entry = $check.($pair[0])
         if (-not $entry.available) { throw "$($pair[0]) is not available" }
         $actual = (Resolve-Path $entry.path).Path
@@ -149,6 +150,22 @@ try {
     $verify = Get-Content -Raw $verifyPath | ConvertFrom-Json
     if ($verify[0].status.type -ne "ok") { throw "verify status: $($verify[0].status)" }
     Write-Host "standalone verification: ok"
+
+    # AAL round trip: the decoded samples must equal the encoder's input.
+    $lossless = Join-Path $Work "out\lossless.oma"
+    $restored = Join-Path $Work "out\restored.wav"
+    & (Join-Path $Dist "bbt.exe") transcode $source --no-skip --codec aalp --bit-depth 16 `
+        --output (Join-Path $Work "out") --output-file $lossless --manifest (Join-Path $Work "aal.json")
+    if ($LASTEXITCODE -ne 0) { throw "AAL encode failed" }
+    & (Join-Path $Dist "bbt.exe") transcode $lossless --codec wav `
+        --output (Join-Path $Work "out") --output-file $restored --manifest (Join-Path $Work "aal-decode.json")
+    if ($LASTEXITCODE -ne 0) { throw "AAL decode failed" }
+    $expectedPcm = Join-Path $Work "expected.pcm"
+    $restoredPcm = Join-Path $Work "restored.pcm"
+    & (Join-Path $Dist "ffmpeg.exe") -v error -y -i $source -f s16le $expectedPcm
+    & (Join-Path $Dist "ffmpeg.exe") -v error -y -i $restored -f s16le $restoredPcm
+    if ((Get-FileHash $expectedPcm).Hash -ne (Get-FileHash $restoredPcm).Hash) { throw "AAL round trip is not bit-exact" }
+    Write-Host "AAL lossless round trip: ok"
 
     Write-Host "=== packaged distribution smoke passed ==="
 }

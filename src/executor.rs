@@ -15,7 +15,9 @@ use anyhow::Result;
 
 use std::collections::HashMap;
 
+use crate::aal;
 use crate::adapters::{ensure_parent, ArtifactInfo, EncoderAdapter};
+use crate::binaries;
 use crate::error::AdapterError;
 use crate::graph::{ExecutionGraph, ExecutionNode};
 use crate::progress::{Emitter, EncodeProgressSample, Event, Phase};
@@ -56,6 +58,9 @@ fn encode_and_publish(
         .tempdir_in(parent)?;
     let mut staged = node.clone();
     staged.output_path = temp.path().join(name);
+    // AAL sources are reconstructed by the native decoder before any adapter
+    // sees them; FFmpeg would only decode the lossy core.
+    let _decoded = decode_aal_source(&mut staged)?;
     let mut artifact = adapter.encode_with_progress(&staged, progress)?;
 
     let scope = verification_scope_for_node(node);
@@ -73,6 +78,30 @@ fn encode_and_publish(
     fs::rename(&staged.output_path, output)?;
     artifact.output_path = output.clone();
     Ok(artifact)
+}
+
+/// Point `node` at a lossless WAV reconstruction when its input is AAL. The
+/// returned directory keeps that file alive.
+fn decode_aal_source(node: &mut ExecutionNode) -> Result<Option<tempfile::TempDir>, AdapterError> {
+    let failed = |path: &Path, message: String| AdapterError::DecodeFailed {
+        path: path.to_path_buf(),
+        stderr: message,
+    };
+    let source = node.input_path.clone();
+    if aal::inspect(&source)
+        .map_err(|error| failed(&source, error.to_string()))?
+        .is_none()
+    {
+        return Ok(None);
+    }
+    let binary = binaries::find_atracdenc_aal().ok_or_else(|| AdapterError::BinaryNotFound {
+        binary: "atracdenc-aal".to_string(),
+    })?;
+    let temp = tempfile::tempdir()?;
+    let wav = temp.path().join("decoded.wav");
+    aal::decode(&binary, &source, &wav).map_err(|error| failed(&source, format!("{error:#}")))?;
+    node.input_path = wav;
+    Ok(Some(temp))
 }
 
 pub fn execute_graph(

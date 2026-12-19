@@ -171,6 +171,43 @@ depth does not restore precision that was previously discarded. BBT does not
 introduce a new dithering policy in this version; existing FFmpeg/toolchain
 behavior is preserved.
 
+### ATRAC Advanced Lossless (AAL)
+
+AAL is a two-layer format: a lossy ATRAC core plus a lossless enhancement
+layer. `bbt` encodes and decodes it with `atracdenc-aal`
+([AtracDEnc-AAL](https://github.com/Solari0225/AtracDEnc-AAL) 0.5.0,
+LGPL-2.1-or-later, developed on top of
+[AtracDEnc](https://github.com/dcherednik/atracdenc)).
+
+```bash
+bbt transcode track.flac --codec aalp --output out            # aalp-352
+bbt transcode track.flac --codec aalp --bitrate 128 --output out
+bbt transcode track.flac --codec aal3 --output out            # aal3-132
+bbt transcode out/track.oma --codec flac --output restored    # exact PCM
+```
+
+| Codec | Core | `--audio-profile` / `--bitrate` |
+| --- | --- | --- |
+| `aal3` | ATRAC3 | `aal3-132` (132) |
+| `aalp` | ATRAC3plus | `aalp-48`, `-64`, `-96`, `-128`, `-160`, `-192`, `-256`, `-320`, `-352` (default) |
+
+- The bitrate names the lossy core only. The lossless file is typically much
+  larger, and the choice of core does not change the decoded audio.
+- The container is OMA (`.oma`, or `--extension aa3`). `--container` defaults
+  to `oma` for these two codecs.
+- AAL holds 44.1 kHz, 16-bit, stereo. `bbt` refuses other sources unless the
+  conversion is requested explicitly (`--sample-rate 44100`, `--channels 2`,
+  `--bit-depth 16`); such a conversion is not lossless against the source.
+- AAL sources are identified by content and always reconstructed by the native
+  decoder. Do not decode them with FFmpeg: it plays the lossy core and does not
+  reproduce the original PCM.
+- Source tags, artwork and chapters are **not** written to AAL files, and tags
+  in an existing AAL file are not carried into decoded output.
+- An interrupted or failed encode publishes nothing. The upstream JSON sidecar
+  is not kept.
+- Playback of `bbt`-produced files on physical Sony hardware has not been
+  tested.
+
 ### `bbt probe`
 
 Inspects media and prints source facts. Audio probing is native via Symphonia;
@@ -271,12 +308,20 @@ Video encodes additionally emit `encode_progress` between `encode_start` and
 
 ## Development Toolchain and Distribution Validation
 
-Integration tests select FFmpeg, ffprobe, and atracdenc through the shared
+Integration tests select FFmpeg, ffprobe, atracdenc, and atracdenc-aal through the shared
 helper in `tests/common/mod.rs`. It reuses BBT's existing override contract:
 
 - `BBT_FFMPEG_PATH`
 - `BBT_FFPROBE_PATH`
 - `BBT_ATRACDENC_PATH`
+- `BBT_ATRACDENC_AAL_PATH`
+
+Build `atracdenc-aal` from the locked, checksum-verified source (needs CMake
+and a C++17 compiler; add `--archive <zip>` to use a local copy):
+
+```bash
+python3 scripts/toolchain/build_aal.py --output dist
+```
 
 The selected paths are passed to every BBT subprocess, so fixture generation,
 direct inspection, and BBT execution use the same binaries.
@@ -291,16 +336,18 @@ BBT_DISTRIBUTION_VALIDATION=1 \
 BBT_FFMPEG_PATH=/absolute/path/ffmpeg \
 BBT_FFPROBE_PATH=/absolute/path/ffprobe \
 BBT_ATRACDENC_PATH=/absolute/path/atracdenc \
+BBT_ATRACDENC_AAL_PATH=/absolute/path/atracdenc-aal \
 cargo test --locked -- --nocapture
 ```
 
-In that mode all three overrides are required. Missing tools, invalid paths, and
+In that mode all four overrides are required. Missing tools, invalid paths, and
 missing companions fail validation; they do not fall through to `PATH`. Media
 tests do not silently skip. The helper prints resolved paths, FFmpeg/ffprobe
 versions and build configuration, binary hashes, BBT source revision, host
 platform, and the source-built BBT executable under test.
 
-For the current macOS EmbeddedTools bundle, the verified invocation is:
+For the current macOS EmbeddedTools bundle, the invocation is (the bundle must
+also receive `atracdenc-aal` before strict validation can pass):
 
 ```bash
 EMBEDDED_TOOLS="/Users/mbecker/Builder/Boulders/BakBeatMac/BakBeat/Boulders/EmbeddedTools"
@@ -308,6 +355,7 @@ PATH="$EMBEDDED_TOOLS:$PATH" \
 BBT_FFMPEG_PATH="$EMBEDDED_TOOLS/ffmpeg" \
 BBT_FFPROBE_PATH="$EMBEDDED_TOOLS/ffprobe" \
 BBT_ATRACDENC_PATH="$EMBEDDED_TOOLS/atracdenc" \
+BBT_ATRACDENC_AAL_PATH="$EMBEDDED_TOOLS/atracdenc-aal" \
 BBT_DISTRIBUTION_VALIDATION=1 \
 cargo test --locked -- --nocapture
 ```
@@ -320,8 +368,8 @@ results.
 
 ## Tool Boundary
 
-`bbt` calls external encoders such as FFmpeg, ffprobe, and atracdenc as
-subprocesses. BakBeat should call `bbt`, not those tools directly, for
+`bbt` calls external encoders such as FFmpeg, ffprobe, atracdenc, and
+atracdenc-aal as subprocesses. BakBeat should call `bbt`, not those tools directly, for
 transcoding/remuxing work that needs structured progress and error reporting.
 
 The public repository carries the MPL-2.0 source and third-party notices so the
@@ -353,7 +401,8 @@ FFmpeg/ffprobe build. The build enables `--enable-gpl`, `--enable-version3`,
 `--enable-libx264`, `--enable-libx265`, and `--enable-libxvid`; it does **not**
 enable `--enable-nonfree`.
 
-FFmpeg, ffprobe, atracdenc, and the Windows NetMD helper are separate
+FFmpeg, ffprobe, atracdenc, atracdenc-aal (LGPL-2.1-or-later), and the Windows
+NetMD helper are separate
 executables. They are not linked into `bbt` or the BakBeat applications.
 
 The exact pinned sources, revisions, archive checksums, patches, configure

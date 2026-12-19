@@ -131,7 +131,7 @@ def main() -> int:
             if revision:
                 fetch_git(name, source, revision, entry.get("ref"), sources)
             elif archive_sha:
-                suffix = ".tar.xz" if source.endswith(".tar.xz") else ".tar.bz2" if source.endswith(".tar.bz2") else ".bin"
+                suffix = next((s for s in (".tar.xz", ".tar.bz2", ".zip") if source.endswith(s)), ".bin")
                 download(source, sources / f"{name}{suffix}", archive_sha)
             else:
                 raise SystemExit(f"no immutable pin for {name}")
@@ -162,7 +162,7 @@ def main() -> int:
                 raise SystemExit(f"missing recorded patch: {patch}")
             shutil.copy2(patch_path, sources / patch_path.name)
         for script in ["scripts/toolchain/verify_toolchain.py", "scripts/toolchain/fetch_sources.py",
-                       "scripts/toolchain/generate_compliance.py"]:
+                       "scripts/toolchain/generate_compliance.py", "scripts/toolchain/build_aal.py"]:
             path = Path(script)
             if path.is_file():
                 shutil.copy2(path, sources / path.name)
@@ -188,6 +188,8 @@ def main() -> int:
             "",
             "FFmpeg is GPL-3.0-or-later. atracdenc is LGPL-2.1 and statically links",
             "libsndfile (LGPL-2.1-or-later). Full license texts are included.",
+            "atracdenc-aal is LGPL-2.1-or-later: the AtracDEnc-AAL release source zip",
+            "is included unmodified; build it with build_aal.py (CMake, C++17).",
             "",
         ]
         (sources / "README-SOURCE.txt").write_text("\n".join(instructions))

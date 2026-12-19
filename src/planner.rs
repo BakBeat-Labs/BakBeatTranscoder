@@ -16,8 +16,11 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
+use crate::aal;
 use crate::gapless;
-use crate::graph::{EncodeParams, ExecutionGraph, ExecutionNode, GaplessTrim, SourceFingerprint};
+use crate::graph::{
+    EncodeParams, ExecutionGraph, ExecutionNode, GaplessTrim, MediaType, SourceFingerprint,
+};
 use crate::probe::{probe_media, AudioInfo, MediaInfo};
 use crate::spec::TranscodeSpec;
 
@@ -184,6 +187,7 @@ fn resolve_params(source: &MediaInfo, spec: &TranscodeSpec) -> Result<EncodePara
         Some(rate) => rate,
         None if has_audio
             && (matches!(spec.audio_codec.as_str(), "flac" | "alac" | "wav")
+                || aal::is_aal_codec(&spec.audio_codec)
                 || spec.audio_codec.starts_with("pcm_")) =>
         {
             anyhow::bail!(
@@ -227,16 +231,34 @@ fn resolve_params(source: &MediaInfo, spec: &TranscodeSpec) -> Result<EncodePara
         );
     }
 
+    let channels = spec.channels.or(src_channels).unwrap_or(2);
+    if matches!(spec.audio_codec.as_str(), "atrac1" | "atrac3") && sample_rate_hz != 44_100 {
+        anyhow::bail!(
+            "codec '{}' encodes 44100 Hz only but the output would be {sample_rate_hz} Hz; \
+             pass --sample-rate 44100 to resample",
+            spec.audio_codec
+        );
+    }
+    if spec.audio_codec == "atrac3p" {
+        check_atrac3plus(spec, sample_rate_hz, channels)?;
+    }
+    let (audio_bitrate_kbps, audio_profile) = if aal::is_aal_codec(&spec.audio_codec) {
+        let profile = resolve_aal(source, spec, sample_rate_hz, channels)?;
+        (Some(profile.core_kbps), Some(profile.id.to_string()))
+    } else {
+        (spec.audio_bitrate_kbps, spec.audio_profile.clone())
+    };
+
     Ok(EncodeParams {
         media_type: spec.media_type.clone(),
         container: spec.container.clone(),
         extension: spec.extension.clone(),
         cbr: spec.cbr,
         audio_codec: spec.audio_codec.clone(),
-        audio_bitrate_kbps: spec.audio_bitrate_kbps,
-        audio_profile: spec.audio_profile.clone(),
+        audio_bitrate_kbps,
+        audio_profile,
         sample_rate_hz,
-        channels: spec.channels.or(src_channels).unwrap_or(2),
+        channels,
         audio_bit_depth: spec.audio_bit_depth,
         video_codec: spec.video_codec.clone(),
         video_bitrate_kbps: spec.video_bitrate_kbps,
@@ -256,6 +278,83 @@ fn resolve_params(source: &MediaInfo, spec: &TranscodeSpec) -> Result<EncodePara
         aac_priming: spec.aac_priming,
         extra: BTreeMap::new(),
     })
+}
+
+/// Check an ATRAC3plus request against what atracdenc accepts, so that the
+/// batch fails at plan time rather than during encoding.
+fn check_atrac3plus(spec: &TranscodeSpec, sample_rate_hz: u32, channels: u8) -> Result<()> {
+    if spec.media_type != MediaType::Audio || spec.video_codec.is_some() {
+        anyhow::bail!("codec 'atrac3p' is audio only");
+    }
+    if spec.container != "oma" || spec.extension != "oma" {
+        anyhow::bail!("codec 'atrac3p' requires --container oma with extension oma");
+    }
+    if sample_rate_hz != 44_100 {
+        anyhow::bail!(
+            "ATRAC3plus encodes 44100 Hz only but the output would be {sample_rate_hz} Hz; \
+             pass --sample-rate 44100 to resample"
+        );
+    }
+    if !matches!(channels, 1 | 2) {
+        anyhow::bail!(
+            "ATRAC3plus encoding supports mono or stereo but the output would have \
+             {channels} channel(s); pass --channels 2 to convert"
+        );
+    }
+    Ok(())
+}
+
+/// Check an AAL request. AAL stores 44.1 kHz / 16-bit / stereo only, and a
+/// lossless target must never reduce a source unless the caller says so.
+fn resolve_aal(
+    source: &MediaInfo,
+    spec: &TranscodeSpec,
+    sample_rate_hz: u32,
+    channels: u8,
+) -> Result<&'static aal::Profile> {
+    let codec = &spec.audio_codec;
+    if spec.media_type != MediaType::Audio || spec.video_codec.is_some() {
+        anyhow::bail!("codec '{codec}' is audio only");
+    }
+    if spec.container != "oma" || !matches!(spec.extension.as_str(), "oma" | "aa3") {
+        anyhow::bail!("codec '{codec}' requires --container oma with extension oma or aa3");
+    }
+    if sample_rate_hz != aal::SAMPLE_RATE_HZ {
+        anyhow::bail!(
+            "AAL stores 44100 Hz only but the output would be {sample_rate_hz} Hz; \
+             pass --sample-rate 44100 to resample (not lossless against the source)"
+        );
+    }
+    if channels != aal::CHANNELS {
+        anyhow::bail!(
+            "AAL stores stereo only but the output would have {channels} channel(s); \
+             pass --channels 2 to convert"
+        );
+    }
+    if spec.audio_bit_depth.is_none() {
+        match source {
+            MediaInfo::Audio(a) => {
+                if let Some(bits) = a
+                    .bits_per_sample
+                    .filter(|&bits| bits > aal::BITS_PER_SAMPLE)
+                {
+                    anyhow::bail!(
+                        "AAL stores 16-bit only but the source is {bits}-bit; \
+                         pass --bit-depth 16 to reduce it"
+                    );
+                }
+            }
+            // Stream probing does not report depth for video containers.
+            MediaInfo::Video(_) => anyhow::bail!(
+                "source bit depth is unknown for video containers; pass --bit-depth 16 for AAL"
+            ),
+        }
+    }
+    aal::requested_profile(
+        codec,
+        spec.audio_profile.as_deref(),
+        spec.audio_bitrate_kbps,
+    )
 }
 
 /// Symphonia lowercases the full iTunes atom domain key.

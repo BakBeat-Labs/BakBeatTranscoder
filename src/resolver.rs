@@ -12,9 +12,12 @@ use std::collections::HashMap;
 
 use anyhow::Result;
 
+use crate::aal;
+use crate::adapters::aal::AalAdapter;
 use crate::adapters::atrac::AtracAdapter;
 use crate::adapters::ffmpeg::FfmpegAdapter;
 use crate::adapters::EncoderAdapter;
+use crate::binaries;
 use crate::error::BbtError;
 use crate::planner::PlannedJob;
 
@@ -37,6 +40,10 @@ impl ResolvedCapabilities {
             adapters.insert("atrac".to_string(), Box::new(atrac));
         }
 
+        if let Some(aal) = AalAdapter::detect() {
+            adapters.insert("aal".to_string(), Box::new(aal));
+        }
+
         Self { adapters }
     }
 
@@ -45,15 +52,21 @@ impl ResolvedCapabilities {
     }
 
     /// Find the best available adapter for a given output codec.
-    /// ATRAC codecs route exclusively to the atrac adapter.
+    /// ATRAC codecs route exclusively to the atrac adapter, AAL to the aal one.
     /// All other codecs route to ffmpeg.
     pub fn adapter_for_codec(&self, codec: &str) -> Option<&str> {
         let preference: &[&str] = match codec {
             "atrac1" | "atrac3" | "atrac3p" => &["atrac"],
+            "aal3" | "aalp" => &["aal"],
             _ => &["ffmpeg"],
         };
         for name in preference {
-            if self.adapters.contains_key(*name) {
+            // The ATRAC3plus encoder is optional within the ATRAC backend.
+            if self
+                .adapters
+                .get(*name)
+                .is_some_and(|a| codec != "atrac3p" || a.is_codec_available(codec))
+            {
                 return Some(name);
             }
         }
@@ -93,6 +106,44 @@ impl ResolvedCapabilities {
                 "ATRAC encoding requires atracdenc (open source) or atracenc. \
                  Install atracdenc from https://github.com/dcherednik/atracdenc \
                  and ensure it is in your PATH."
+                    .to_string(),
+            );
+        }
+
+        if jobs
+            .iter()
+            .any(|j| aal::is_aal_codec(&j.params.audio_codec))
+            && !self.has_adapter("aal")
+        {
+            errors.push(
+                "ATRAC Advanced Lossless encoding requires atracdenc-aal (AtracDEnc-AAL) \
+                 and FFmpeg. Set BBT_ATRACDENC_AAL_PATH or place atracdenc-aal beside bbt."
+                    .to_string(),
+            );
+        }
+
+        if self
+            .adapters
+            .get("atrac")
+            .is_some_and(|a| !a.is_codec_available("atrac3p"))
+            && jobs.iter().any(|j| j.params.audio_codec == "atrac3p")
+        {
+            errors.push(
+                "codec 'atrac3p' requires an atracdenc build with the atrac3plus encoder; \
+                 the selected ATRAC encoder does not offer it"
+                    .to_string(),
+            );
+        }
+
+        // AAL sources can only be reconstructed by the native decoder.
+        if jobs
+            .iter()
+            .any(|j| aal::is_aal_codec(&j.fingerprint.codec_summary))
+            && binaries::find_atracdenc_aal().is_none()
+        {
+            errors.push(
+                "decoding ATRAC Advanced Lossless sources requires atracdenc-aal. \
+                 Set BBT_ATRACDENC_AAL_PATH or place atracdenc-aal beside bbt."
                     .to_string(),
             );
         }

@@ -264,6 +264,15 @@ jobs:
           cp "$BIN" dist/atracdenc
           chmod +x dist/atracdenc
 
+      # ── Build AtracDEnc-AAL (ATRAC Advanced Lossless) ──────────────────────
+      # Checksum-pinned release source; runs the upstream test suite.
+
+      - name: Build atracdenc-aal
+        run: |
+          python3 scripts/toolchain/build_aal.py \
+            --output dist \
+            ${{ matrix.platform == 'macos-arm64' && '--osx-arch arm64 --osx-deployment-target 26.0' || '' }}
+
       # ── Distribution validation ────────────────────────────────────────────
       # Validate before signing/notarization and before packaging/publication.
       # The strict suite and packaged smoke both use the staged dist companion
@@ -293,6 +302,7 @@ jobs:
             --ffmpeg dist/ffmpeg \
             --ffprobe dist/ffprobe \
             --atracdenc dist/atracdenc \
+            --atracdenc-aal dist/atracdenc-aal \
             --bbt dist/bbt \
             --json-out dist/toolchain-verification.json
 
@@ -302,6 +312,7 @@ jobs:
           BBT_FFMPEG_PATH: ${{ github.workspace }}/dist/ffmpeg
           BBT_FFPROBE_PATH: ${{ github.workspace }}/dist/ffprobe
           BBT_ATRACDENC_PATH: ${{ github.workspace }}/dist/atracdenc
+          BBT_ATRACDENC_AAL_PATH: ${{ github.workspace }}/dist/atracdenc-aal
         run: |
           export PATH="$PWD/dist:$PATH"
           cargo test --locked -- --nocapture
@@ -363,7 +374,7 @@ jobs:
       - name: Sign macOS binaries (Apple Developer ID)
         if: env.SIGN_CODE == 'true' && matrix.platform == 'macos-arm64'
         run: |
-          for binary in dist/bbt dist/ffmpeg dist/ffprobe dist/atracdenc; do
+          for binary in dist/bbt dist/ffmpeg dist/ffprobe dist/atracdenc dist/atracdenc-aal; do
             codesign --force --options runtime \
               --timestamp \
               --sign "${{ secrets.APPLE_DEVELOPER_IDENTITY }}" \
@@ -489,7 +500,7 @@ jobs:
           rm -rf "$VERIFY_DIR"
           mkdir -p "$VERIFY_DIR"
           tar -xzf "${{ matrix.archive }}" -C "$VERIFY_DIR"
-          for binary in bbt ffmpeg ffprobe atracdenc; do
+          for binary in bbt ffmpeg ffprobe atracdenc atracdenc-aal; do
             test -x "$VERIFY_DIR/$binary"
             codesign --verify --strict --verbose=4 "$VERIFY_DIR/$binary"
             if ! codesign -dv --verbose=4 "$VERIFY_DIR/$binary" 2>&1 \
@@ -584,7 +595,7 @@ jobs:
 
             Windows builds are produced and signed locally and are not part of this automated release.
 
-            Each archive contains: `bbt`, `ffmpeg`, `ffprobe`, `atracdenc`
+            Each archive contains: `bbt`, `ffmpeg`, `ffprobe`, `atracdenc`, `atracdenc-aal`
 
             Extract and place all binaries in the same directory. See the [README](https://github.com/${{ github.repository }}#readme) for usage.
 
@@ -601,6 +612,7 @@ jobs:
             ### Bundled tools and corresponding source
             - FFmpeg / ffprobe: GPL-3.0-or-later (full profile; x264/x265/xvid enabled)
             - atracdenc: LGPL-2.1 (statically links libsndfile LGPL-2.1-or-later)
+            - atracdenc-aal (AtracDEnc-AAL, ATRAC Advanced Lossless): LGPL-2.1-or-later
 
             The corresponding-source archive for each platform is attached to this
             release. It contains the exact pinned sources, patches, configure lines,

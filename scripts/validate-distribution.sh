@@ -3,8 +3,8 @@
 #
 # Usage: scripts/validate-distribution.sh [dist-dir]
 #
-# The directory must contain bbt, ffmpeg, ffprobe, and atracdenc beside each
-# other. BBT environment overrides are cleared so executable-relative
+# The directory must contain bbt, ffmpeg, ffprobe, atracdenc, and atracdenc-aal
+# beside each other. BBT environment overrides are cleared so executable-relative
 # discovery is exercised.
 
 set -euo pipefail
@@ -13,14 +13,15 @@ DIST="${1:-dist}"
 DIST="$(cd "$DIST" && pwd)"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-for tool in bbt ffmpeg ffprobe atracdenc; do
+for tool in bbt ffmpeg ffprobe atracdenc atracdenc-aal; do
     if [[ ! -x "$DIST/$tool" ]]; then
         echo "missing executable: $DIST/$tool" >&2
         exit 1
     fi
 done
 
-for required in LICENSE THIRD-PARTY-LICENSES SOURCE-OFFER.md GPL-3.0.txt LGPL-2.1.txt LGPL-3.0.txt; do
+for required in LICENSE THIRD-PARTY-LICENSES SOURCE-OFFER.md GPL-3.0.txt LGPL-2.1.txt LGPL-3.0.txt \
+    notices/AtracDEnc-AAL/THIRD-PARTY-NOTICES.txt; do
     if [[ ! -f "$DIST/$required" ]]; then
         echo "missing compliance file: $DIST/$required" >&2
         exit 1
@@ -32,7 +33,7 @@ if ! grep -q "GPL-3.0-or-later" "$DIST/THIRD-PARTY-LICENSES"; then
 fi
 
 # Prove executable-relative discovery, not ambient overrides.
-unset BBT_FFMPEG_PATH BBT_FFPROBE_PATH BBT_ATRACDENC_PATH BBT_ATRACENC_PATH
+unset BBT_FFMPEG_PATH BBT_FFPROBE_PATH BBT_ATRACDENC_PATH BBT_ATRACENC_PATH BBT_ATRACDENC_AAL_PATH
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/bbt-packaged-smoke.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
@@ -53,7 +54,7 @@ import os
 import sys
 
 dist = sys.argv[1]
-for name in ("bbt", "ffmpeg", "ffprobe", "atracdenc"):
+for name in ("bbt", "ffmpeg", "ffprobe", "atracdenc", "atracdenc-aal"):
     path = os.path.join(dist, name)
     digest = hashlib.sha256(open(path, "rb").read()).hexdigest()
     print(f"{name}: {path}")
@@ -87,7 +88,7 @@ import sys
 
 dist = os.path.realpath(sys.argv[1])
 check = json.load(open(sys.argv[2]))
-for key, name in (("ffmpeg", "ffmpeg"), ("ffprobe", "ffprobe"), ("atracdenc", "atracdenc")):
+for key, name in (("ffmpeg", "ffmpeg"), ("ffprobe", "ffprobe"), ("atracdenc", "atracdenc"), ("atracdenc_aal", "atracdenc-aal")):
     entry = check.get(key, {})
     if not entry.get("available"):
         raise SystemExit(f"{key} is not available")
@@ -159,5 +160,17 @@ status = results[0]["status"]
 assert status["type"] == "ok", status
 print("standalone verification: ok")
 PY
+
+# AAL round trip: the decoded samples must equal the encoder's input.
+"$DIST/bbt" transcode "$WORK/source.flac" --no-skip --codec aalp --bit-depth 16 \
+    --output "$WORK/out" --output-file "$WORK/out/lossless.oma" \
+    --manifest "$WORK/aal.json" > "$WORK/aal.ndjson"
+"$DIST/bbt" transcode "$WORK/out/lossless.oma" --codec wav \
+    --output "$WORK/out" --output-file "$WORK/out/restored.wav" \
+    --manifest "$WORK/aal-decode.json" > "$WORK/aal-decode.ndjson"
+"$DIST/ffmpeg" -v error -y -i "$WORK/source.flac" -f s16le "$WORK/expected.pcm"
+"$DIST/ffmpeg" -v error -y -i "$WORK/out/restored.wav" -f s16le "$WORK/restored.pcm"
+cmp "$WORK/expected.pcm" "$WORK/restored.pcm"
+echo "AAL lossless round trip: ok"
 
 echo "=== packaged distribution smoke passed ==="

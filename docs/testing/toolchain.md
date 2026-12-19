@@ -15,6 +15,7 @@ production resolver:
 | FFmpeg | `BBT_FFMPEG_PATH` |
 | ffprobe | `BBT_FFPROBE_PATH` |
 | atracdenc | `BBT_ATRACDENC_PATH` |
+| atracdenc-aal | `BBT_ATRACDENC_AAL_PATH` |
 
 The helper uses one absolute path per tool, and every BBT child process receives
 those exact paths. Fixture generation, direct ffprobe inspection, and BBT
@@ -57,12 +58,13 @@ BBT_DISTRIBUTION_VALIDATION=1 \
 BBT_FFMPEG_PATH=/absolute/path/ffmpeg \
 BBT_FFPROBE_PATH=/absolute/path/ffprobe \
 BBT_ATRACDENC_PATH=/absolute/path/atracdenc \
+BBT_ATRACDENC_AAL_PATH=/absolute/path/atracdenc-aal \
 cargo test --locked -- --nocapture
 ```
 
 Strict mode requirements:
 
-- All three overrides must be set explicitly.
+- All four overrides must be set explicitly.
 - Each path must be a valid executable.
 - Missing or invalid required tools fail validation immediately.
 - No override falls back to `PATH`.
@@ -74,7 +76,8 @@ available on test failure without it.
 
 ### Current macOS EmbeddedTools invocation
 
-Verified against the EmbeddedTools bundle used by the macOS application build:
+For the EmbeddedTools bundle used by the macOS application build (it must also
+contain `atracdenc-aal`, which bundles predating AAL support do not):
 
 ```bash
 EMBEDDED_TOOLS="/Users/mbecker/Builder/Boulders/BakBeatMac/BakBeat/Boulders/EmbeddedTools"
@@ -82,6 +85,7 @@ PATH="$EMBEDDED_TOOLS:$PATH" \
 BBT_FFMPEG_PATH="$EMBEDDED_TOOLS/ffmpeg" \
 BBT_FFPROBE_PATH="$EMBEDDED_TOOLS/ffprobe" \
 BBT_ATRACDENC_PATH="$EMBEDDED_TOOLS/atracdenc" \
+BBT_ATRACDENC_AAL_PATH="$EMBEDDED_TOOLS/atracdenc-aal" \
 BBT_DISTRIBUTION_VALIDATION=1 \
 cargo test --locked -- --nocapture
 ```
@@ -94,6 +98,7 @@ PATH="$DIST:$PATH" \
 BBT_FFMPEG_PATH="$DIST/ffmpeg" \
 BBT_FFPROBE_PATH="$DIST/ffprobe" \
 BBT_ATRACDENC_PATH="$DIST/atracdenc" \
+BBT_ATRACDENC_AAL_PATH="$DIST/atracdenc-aal" \
 BBT_DISTRIBUTION_VALIDATION=1 \
 cargo test --locked -- --nocapture
 ```
@@ -108,7 +113,8 @@ At the beginning of strict validation the helper prints:
 - host platform and architecture
 - BBT source revision, git describe value, and clean/dirty state
 - the `CARGO_BIN_EXE_bbt` path, version, and SHA-256
-- selected FFmpeg, ffprobe, and atracdenc paths and SHA-256 values
+- selected FFmpeg, ffprobe, atracdenc, and atracdenc-aal paths and SHA-256 values
+- the atracdenc-aal version
 - FFmpeg and ffprobe version and build configuration
 
 The BBT executable under test is always the Cargo-built test executable
@@ -139,8 +145,8 @@ cargo test --locked --test alac_transcode -- --nocapture
 the production companion binaries are staged into `dist/` and before signing,
 packaging, upload, or publication:
 
-- the strict suite uses `dist/ffmpeg`, `dist/ffprobe`, and `dist/atracdenc`
-  through `BBT_*_PATH`;
+- the strict suite uses `dist/ffmpeg`, `dist/ffprobe`, `dist/atracdenc`, and
+  `dist/atracdenc-aal` through `BBT_*_PATH`;
 - fixture generation and BBT subprocesses use those same staged binaries;
 - `BBT_DISTRIBUTION_VALIDATION=1` makes missing tools or silent skips fatal;
 - the test helper prints paths, versions, hashes, source revision, and host;
@@ -175,6 +181,7 @@ The smoke check clears BBT environment overrides and validates:
 - native audio probing;
 - ASF/WMA probing;
 - 24-bit to 16-bit FLAC preparation;
+- a bit-exact AAL encode/decode round trip;
 - measured manifest properties;
 - standalone artifact verification.
 
@@ -185,7 +192,7 @@ executable. The two are related but not claimed to be byte-identical.
 ## Locked toolchain and compliance gates
 
 `toolchain/toolchain.lock.json` is the authoritative dependency lock. It pins
-every FFmpeg dependency, atracdenc, libsndfile, and the NetMD helper to an
+every FFmpeg dependency, atracdenc, atracdenc-aal, libsndfile, and the NetMD helper to an
 immutable commit or checksum-verified archive. The full distribution profile is
 GPL-3.0-or-later FFmpeg with `--enable-gpl`, `--enable-version3`,
 `--enable-libx264`, `--enable-libx265`, and `--enable-libxvid`, without
@@ -199,7 +206,8 @@ python3 scripts/toolchain/verify_toolchain.py \
   --platform macos-arm64 \
   --ffmpeg dist/ffmpeg \
   --ffprobe dist/ffprobe \
-  --atracdenc dist/atracdenc
+  --atracdenc dist/atracdenc \
+  --atracdenc-aal dist/atracdenc-aal
 ```
 
 The gate fails on mutable source pins, missing or forbidden configure flags,

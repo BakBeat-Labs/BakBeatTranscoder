@@ -735,7 +735,15 @@ fn is_atrac_codec(codec: &str) -> bool {
 fn integer_bit_depth_applicable(codec: &str) -> bool {
     matches!(
         codec.to_ascii_lowercase().as_str(),
-        "flac" | "alac" | "wav" | "pcm_s16le" | "pcm_s16be" | "pcm_s24le" | "pcm_s32le"
+        "aal3"
+            | "aalp"
+            | "flac"
+            | "alac"
+            | "wav"
+            | "pcm_s16le"
+            | "pcm_s16be"
+            | "pcm_s24le"
+            | "pcm_s32le"
     )
 }
 

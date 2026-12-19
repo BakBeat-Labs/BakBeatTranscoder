@@ -102,6 +102,11 @@ def main() -> int:
                 f"Relationship: {tool.get('relationship', 'separate executable')}",
             ]
         )
+        if tool.get("source_sha256"):
+            lines.append(f"Source SHA-256: {tool['source_sha256']}")
+        if tool.get("upstream_commit"):
+            lines.append(f"Upstream: {tool['upstream_repository']} commit {tool['upstream_commit']}")
+        lines.extend(tool.get("attribution", []))
         if tool.get("static_dependencies"):
             lines.append("Static dependencies: " + ", ".join(tool["static_dependencies"]))
 
@@ -149,6 +154,13 @@ def main() -> int:
         "The atracdenc and libsndfile sources and build scripts are included in the",
         "corresponding source archive.",
         "",
+        "atracdenc-aal (AtracDEnc-AAL, developed on top of AtracDEnc) is",
+        "LGPL-2.1-or-later. It is a separate executable built from the unmodified,",
+        "checksum-pinned release source, which the corresponding source archive",
+        "contains together with scripts/toolchain/build_aal.py. To replace it,",
+        "modify that source, rebuild it, and put the result beside bbt or point",
+        "BBT_ATRACDENC_AAL_PATH at it.",
+        "",
         "No statement in this file is a legal opinion. Distribution-specific",
         "approval remains an owner decision where the terms are not settled.",
         "",
@@ -193,7 +205,8 @@ def main() -> int:
                 "licenses": [{"license": {"id": tool["license"]}}],
                 "properties": [
                     {"name": "source", "value": tool["source"]},
-                    {"name": "revision", "value": tool.get("revision", "")},
+                    {"name": "revision", "value": tool.get("revision", tool.get("upstream_commit", ""))},
+                    {"name": "source_sha256", "value": tool.get("source_sha256", "")},
                     {"name": "relationship", "value": tool.get("relationship", "")},
                 ],
             }

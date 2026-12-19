@@ -6,6 +6,7 @@
 //! Adapters are stateless — all encoding parameters come in via ExecutionNode,
 //! all results come out via ArtifactInfo. Adapters are replaceable by design.
 
+pub mod aal;
 pub mod atrac;
 pub mod ffmpeg;
 

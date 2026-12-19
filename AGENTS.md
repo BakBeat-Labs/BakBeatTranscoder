@@ -7,7 +7,7 @@ toolchain:
 
 - FFmpeg and ffprobe paths
 - FFmpeg and ffprobe versions
-- atracdenc path, if used
+- atracdenc and atracdenc-aal paths, if used
 - whether the tools are the distributed bundle or system-installed binaries
 
 Use the shared integration-test helper in `tests/common/mod.rs`. Do not add
@@ -18,6 +18,7 @@ Reuse BBT's existing override contract:
 - `BBT_FFMPEG_PATH`
 - `BBT_FFPROBE_PATH`
 - `BBT_ATRACDENC_PATH`
+- `BBT_ATRACDENC_AAL_PATH`
 
 Fixture generation, direct ffprobe inspection, and BBT subprocesses in tests
 must use the same selected toolchain.
@@ -34,10 +35,11 @@ BBT_DISTRIBUTION_VALIDATION=1 \
 BBT_FFMPEG_PATH=/absolute/path/ffmpeg \
 BBT_FFPROBE_PATH=/absolute/path/ffprobe \
 BBT_ATRACDENC_PATH=/absolute/path/atracdenc \
+BBT_ATRACDENC_AAL_PATH=/absolute/path/atracdenc-aal \
 cargo test --locked -- --nocapture
 ```
 
-Strict mode requires all three explicit paths. Missing or invalid tools must
+Strict mode requires all four explicit paths. Missing or invalid tools must
 fail, never fall through to `PATH`, and media tests must not silently skip.
 
 Use `CARGO_BIN_EXE_bbt` through the shared helper. Never validate an installed

@@ -17,7 +17,8 @@ clap = { version = "4", features = ["derive", "color", "env"] }
 
 # Serialization
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# float_roundtrip: graph hashes require f64 values to survive reload bit-for-bit.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 
 # Audio probing — MPL-2.0, compatible with our license
 # Symphonia is our metadata/format authority; FFmpeg is only an execution adapter
