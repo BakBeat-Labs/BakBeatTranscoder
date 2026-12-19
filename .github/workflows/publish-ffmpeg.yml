@@ -1,0 +1,119 @@
+name: Publish FFmpeg binaries
+
+# Builds the pinned deckard FFmpeg once per pinned version and publishes the
+# ffmpeg/ffprobe binaries as release assets in this repository (where the
+# toolchain assets already live). assemble.yml and release.yml then download
+# these instead of compiling FFmpeg from source on every run.
+#
+# Run this manually ONLY when you bump the FFmpeg pin in
+# toolchain/toolchain.lock.json. The assets are keyed by the pinned ref
+# (e.g. deckard-9.1-p9.2), so an existing release is updated in place.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  ffmpeg:
+    name: Build FFmpeg ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-arm64
+            runner: macos-latest
+            target: macos-arm64
+          - platform: linux-x86_64
+            runner: ubuntu-latest
+            target: linux64
+          - platform: windows-x86_64
+            runner: ubuntu-latest
+            target: win64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build FFmpeg from source
+        run: bash scripts/toolchain/build_ffmpeg.sh ${{ matrix.target }} ffmpeg-build
+        shell: bash
+
+      - name: Verify FFmpeg version and codecs
+        if: matrix.platform != 'windows-x86_64'
+        run: |
+          ffmpeg-build/ffmpeg -version | grep -q '9.1-deckard-p9.2'
+          ffmpeg-build/ffmpeg -hide_banner -encoders | grep -qw libx264
+          ffmpeg-build/ffmpeg -hide_banner -encoders | grep -qw libx265
+          ffmpeg-build/ffmpeg -hide_banner -encoders | grep -qw libxvid
+          ffmpeg-build/ffmpeg -hide_banner -encoders | grep -qw libaom-av1
+        shell: bash
+
+      - name: Verify Windows FFmpeg artifacts exist
+        if: matrix.platform == 'windows-x86_64'
+        run: |
+          test -f ffmpeg-build/ffmpeg.exe
+          test -f ffmpeg-build/ffprobe.exe
+        shell: bash
+
+      - name: Verify macOS binaries are arm64 and static
+        if: matrix.platform == 'macos-arm64'
+        run: |
+          lipo -archs ffmpeg-build/ffmpeg | grep -qw arm64
+          ! otool -L ffmpeg-build/ffmpeg | grep -q libxvidcore
+        shell: bash
+
+      - name: Package FFmpeg binaries
+        run: |
+          mkdir -p pkg
+          tar -czf pkg/ffmpeg-${{ matrix.platform }}.tar.gz -C ffmpeg-build .
+        shell: bash
+
+      - name: Upload FFmpeg artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-bin-${{ matrix.platform }}
+          path: pkg/ffmpeg-${{ matrix.platform }}.tar.gz
+          retention-days: 7
+
+  publish:
+    name: Publish to GitHub Release
+    needs: ffmpeg
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine deckard ref
+        id: ref
+        run: |
+          REF=$(python3 -c "import json;print(json.load(open('toolchain/toolchain.lock.json'))['ffmpeg']['ref'])")
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+        shell: bash
+
+      - name: Download built binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ffmpeg-bin-*
+          path: assets
+          merge-multiple: true
+
+      - name: Compute SHA256SUMS
+        run: |
+          cd assets
+          python3 -c 'import glob,hashlib
+          for f in sorted(glob.glob("ffmpeg-*.tar.gz")):
+              print(hashlib.sha256(open(f,"rb").read()).hexdigest()+"  "+f)' > SHA256SUMS
+          cat SHA256SUMS
+        shell: bash
+
+      - name: Create or update the toolchain release
+        run: |
+          REF="${{ steps.ref.outputs.ref }}"
+          if gh release view "$REF" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$REF" assets/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$REF" assets/* --repo "$GITHUB_REPOSITORY" \
+              --title "Toolchain FFmpeg $REF" \
+              --notes "Prebuilt GPL deckard FFmpeg/ffprobe for BakBeat Transcoder. Consumed by assemble.yml/release.yml instead of compiling from source. Pinned in toolchain/toolchain.lock.json."
+          fi
+        shell: bash

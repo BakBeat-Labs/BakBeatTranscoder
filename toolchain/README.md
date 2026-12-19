@@ -57,6 +57,12 @@ rebuilding only the units whose inputs changed (or that were never built).
 `release.yml` is the only workflow that runs on push, and only for `v*.*.*`
 release tags.
 
+`.github/workflows/publish-ffmpeg.yml` builds the pinned deckard FFmpeg once per
+pin and publishes `ffmpeg`/`ffprobe` as release assets in this repository; the
+FFmpeg unit then downloads those instead of compiling from source (a source
+build is only the fallback for a pin that has not been published yet). Run
+`publish-ffmpeg.yml` only when you bump the FFmpeg pin.
+
 Reusable build logic lives in the top-level `.github/workflows/build-*.yml`
 workflows (GitHub requires reusable workflows directly under `.github/workflows/`,
 not in a subdirectory); `assemble.yml`

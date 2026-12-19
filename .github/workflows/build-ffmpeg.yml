@@ -63,12 +63,46 @@ jobs:
           esac
         shell: bash
 
-      - name: Free disk space for the FFmpeg build
+      # Prefer the binaries published by publish-ffmpeg.yml (keyed by the
+      # pinned deckard ref); only compile from source when they are not yet
+      # published for this pin.
+      - name: Download published FFmpeg binaries
+        id: dl
         if: steps.ffmpeg.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          REF=$(python3 -c "import json;print(json.load(open('toolchain/toolchain.lock.json'))['ffmpeg']['ref'])")
+          BASE="https://github.com/${{ github.repository }}/releases/download/$REF"
+          ASSET="ffmpeg-${{ inputs.platform }}.tar.gz"
+          if curl -fsSL -o /tmp/ffmpeg-dl.tar.gz "$BASE/$ASSET" \
+             && curl -fsSL -o /tmp/SHA256SUMS "$BASE/SHA256SUMS"; then
+            EXPECTED=$(python3 -c 'import sys
+            d = {}
+            for line in open("/tmp/SHA256SUMS"):
+                parts = line.split()
+                if len(parts) == 2:
+                    d[parts[1]] = parts[0]
+            print(d[sys.argv[1]])' "$ASSET")
+            ACTUAL=$(python3 -c "import hashlib;print(hashlib.sha256(open('/tmp/ffmpeg-dl.tar.gz','rb').read()).hexdigest())")
+            if [ "$EXPECTED" != "$ACTUAL" ]; then
+              echo "published FFmpeg checksum mismatch for $ASSET" >&2
+              exit 1
+            fi
+            mkdir -p ffmpeg-dist
+            tar -xzf /tmp/ffmpeg-dl.tar.gz -C ffmpeg-dist
+            echo "downloaded=yes" >> "$GITHUB_OUTPUT"
+            echo "using published FFmpeg binaries for $REF"
+          else
+            echo "downloaded=no" >> "$GITHUB_OUTPUT"
+          fi
+        shell: bash
+
+      - name: Free disk space for the FFmpeg build
+        if: steps.ffmpeg.outputs.cache-hit != 'true' && steps.dl.outputs.downloaded != 'yes'
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
 
       - name: Build FFmpeg from source
-        if: steps.ffmpeg.outputs.cache-hit != 'true'
+        if: steps.ffmpeg.outputs.cache-hit != 'true' && steps.dl.outputs.downloaded != 'yes'
         run: bash scripts/toolchain/build_ffmpeg.sh ${{ steps.map.outputs.target }} ffmpeg-dist
         shell: bash
 
