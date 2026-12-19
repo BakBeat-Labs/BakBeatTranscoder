@@ -58,8 +58,14 @@ def main() -> int:
     else:
         archive = work / "source.zip"
         request = urllib.request.Request(tool["source"], headers={"User-Agent": "BakBeat-toolchain-source"})
-        with urllib.request.urlopen(request, timeout=300) as response, archive.open("wb") as handle:
-            shutil.copyfileobj(response, handle)
+        try:
+            with urllib.request.urlopen(request, timeout=300) as response, archive.open("wb") as handle:
+                shutil.copyfileobj(response, handle)
+        except Exception:
+            # Fall back to curl (system certificate store) for hosts whose
+            # Python was not installed with a CA bundle.
+            run(["curl", "-fL", "--retry", "3", "--user-agent", "BakBeat-toolchain-source",
+                 "-o", str(archive), tool["source"]])
     actual = sha256(archive)
     if actual != tool["source_sha256"]:
         raise SystemExit(f"source checksum mismatch: expected {tool['source_sha256']}, got {actual}")

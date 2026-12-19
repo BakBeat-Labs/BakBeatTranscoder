@@ -28,7 +28,10 @@ python3 scripts/toolchain/fetch_sources.py --manifest toolchain/toolchain.lock.j
   --platform macos-arm64 --output dist-source
 ```
 
-Per-unit build scripts (each reads its pins from `toolchain/toolchain.lock.json`):
+## Building locally (no GitHub Actions)
+
+Everything builds natively on the host you run it on. Per-unit build scripts
+(each reads its pins from `toolchain/toolchain.lock.json`):
 
 ```bash
 bash scripts/toolchain/build_ffmpeg.sh linux64|win64|macos-arm64 <output-dir>   # deckard FFmpeg + ffprobe
@@ -37,39 +40,42 @@ python3 scripts/toolchain/build_aal.py --output dist  # add --osx-arch arm64 on 
 bash scripts/toolchain/build_bbt.sh macos-arm64|linux-x86_64|windows-x86_64 <output-dir>
 ```
 
-Each embedded tool is built, cached, and versioned independently by its own
-workflow so a single tool can be updated without rebuilding the others. The
-per-unit workflows are triggered manually (`workflow_dispatch`) — pushing to
-`main` does not build anything:
+The orchestration is a single script, `scripts/build.sh`:
 
-- `.github/workflows/ffmpeg.yml` — deckard FFmpeg (GPL-3.0-or-later, a fork of
-  FFmpeg 9.1 whose own modifications are LGPL-2.1-or-later, combined under GPL)
-- `.github/workflows/atracdenc.yml` — atracdenc (LGPL-2.1) + libsndfile
-- `.github/workflows/atracdenc-aal.yml` — atracdenc-aal (LGPL-2.1-or-later)
-- `.github/workflows/bbt.yml` — the Rust binary (MPL-2.0)
-- `.github/workflows/netmd.yml` — Windows NetMD driver helper (LGPL-3.0-or-later)
+```bash
+scripts/build.sh                      # build all units for the host, assemble
+                                      # dist/, validate, package the archive
+scripts/build.sh --unit bbt           # build/refresh one unit only
+scripts/build.sh --force              # ignore the caches and rebuild
+scripts/build.sh --no-validate        # dev only: skip strict validation
+```
 
-To test or rebuild one tool, run its workflow manually (e.g. `bbt.yml`); it
-rebuilds only that unit, verifies it, and updates that unit's cache. Test each
-tool on its own before assembling. `assemble.yml` (unsigned) and `release.yml`
-(signed) then assemble the per-unit caches into a full release candidate,
-rebuilding only the units whose inputs changed (or that were never built).
-`release.yml` is the only workflow that runs on push, and only for `v*.*.*`
-release tags.
+- Units are `ffmpeg` (deckard FFmpeg, GPL-3.0-or-later, a fork of FFmpeg 9.1
+  whose own modifications are LGPL-2.1-or-later, combined under GPL),
+  `atracdenc` (LGPL-2.1) + libsndfile, `aal` (atracdenc-aal, LGPL-2.1-or-later),
+  `bbt` (the Rust binary, MPL-2.0), and `netmd` (Windows NetMD driver helper,
+  LGPL-3.0-or-later).
+- Each unit builds into its own cache directory (`ffmpeg-dist/`,
+  `atracdenc-dist/`, `aal-dist/`, `bbt-dist/`, `netmd-dist/`) and is reused when
+  the locked inputs are unchanged, so a single tool can be updated without
+  rebuilding the others.
+- FFmpeg first downloads the pinned binaries published on the toolchain release
+  (tagged by the FFmpeg ref); a source build is only the fallback for a pin that
+  has not been published yet. Publish them once per pin with
+  `scripts/publish-toolchain.sh` so later builds are seconds, not hours.
+- The full run assembles `dist/`, runs strict distribution validation, generates
+  compliance materials, runs the packaged smoke test, generates the
+  corresponding-source archive, and packages `bbt-<platform>.tar.gz` (or
+  `.zip` on Windows).
 
-`.github/workflows/publish-ffmpeg.yml` builds the pinned deckard FFmpeg once per
-pin and publishes `ffmpeg`/`ffprobe` as release assets in this repository; the
-FFmpeg unit then downloads those instead of compiling from source (a source
-build is only the fallback for a pin that has not been published yet). Run
-`publish-ffmpeg.yml` only when you bump the FFmpeg pin.
+Signing and publishing are separate, local, and only when you choose:
 
-Reusable build logic lives in the top-level `.github/workflows/build-*.yml`
-workflows (GitHub requires reusable workflows directly under `.github/workflows/`,
-not in a subdirectory); `assemble.yml`
-(unsigned) and `release.yml` (signed) assemble the per-unit artifacts and
-run strict distribution validation, compliance generation, and packaging.
-`windows-build.yml` assembles an unsigned Windows archive on demand.
+```bash
+scripts/sign.sh bbt-macos-arm64.tar.gz        # macOS codesign+notarize,
+                                              # Linux GPG, Windows signtool
+scripts/publish.sh 1.2.3                      # create tag + GitHub Release
+```
 
-The Windows, macOS, Linux, and downstream packaging jobs must fail closed on any
+The Windows, macOS, Linux, and downstream packaging steps fail closed on any
 manifest or binary mismatch. A successful compilation alone is not a passing
 toolchain validation.

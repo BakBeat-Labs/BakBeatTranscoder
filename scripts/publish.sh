@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Publish finished BBT release archives to GitHub when you choose.
+#
+#   scripts/publish.sh <version> [files...]
+#
+# version is e.g. 1.2.3 (no leading v). Files default to the packaged archives,
+# signatures, and corresponding-source tarballs present in the repo root and
+# source-dist/. Requires the GitHub CLI (gh) and push access.
+#
+# Examples:
+#   scripts/publish.sh 1.2.3
+#   scripts/publish.sh 1.2.3 bbt-macos-arm64.tar.gz source-dist/*-macos-arm64-SOURCE.tar.gz
+set -euo pipefail
+
+version="${1:?usage: scripts/publish.sh <version> [files...]}"
+shift || true
+tag="v$version"
+
+command -v gh >/dev/null 2>&1 || { echo "error: GitHub CLI (gh) is required" >&2; exit 1; }
+repo="$(git remote get-url origin | sed -E 's#^.*github\.com[:/]##; s#\.git$##')"
+echo "repo: $repo   tag: $tag"
+
+if [[ "$#" -eq 0 ]]; then
+  candidates=(bbt-*.tar.gz bbt-*.zip bbt-*.tar.gz.asc bbt-*.zip.asc source-dist/*.tar.gz)
+else
+  candidates=("$@")
+fi
+files=()
+for f in "${candidates[@]}"; do
+  [[ -f "$f" ]] && files+=("$f")
+done
+if [[ "${#files[@]}" -eq 0 ]]; then
+  echo "error: no archives to publish. Run scripts/build.sh first." >&2
+  exit 2
+fi
+echo "uploading: ${files[*]}"
+
+if ! git rev-parse "$tag" >/dev/null 2>&1; then
+  git tag "$tag"
+  git push origin "$tag"
+fi
+
+prerelease="false"
+[[ "$version" == *-* ]] && prerelease="true"
+
+body="## BakBeat Transcoder $tag
+
+### Downloads
+
+Each archive contains \`bbt\`, \`ffmpeg\`, \`ffprobe\`, \`atracdenc\`, \`atracdenc-aal\`
+(Windows also includes the NetMD driver helper). Extract and place all binaries
+in the same directory. See the README for usage.
+
+### Verifying Linux releases
+
+\`bbt-linux-x86_64.tar.gz.asc\` is a detached GPG signature:
+
+\`\`\`
+gpg --verify bbt-linux-x86_64.tar.gz.asc bbt-linux-x86_64.tar.gz
+\`\`\`
+
+### Bundled tools and corresponding source
+- FFmpeg / ffprobe: GPL-3.0-or-later, built from deckard-ffmpeg (fork of FFmpeg 9.1; deckard's modifications are LGPL-2.1+, combined under GPL). Full profile; x264/x265/xvid/aom enabled.
+- atracdenc: LGPL-2.1 (statically links libsndfile LGPL-2.1-or-later)
+- atracdenc-aal (AtracDEnc-AAL, ATRAC Advanced Lossless): LGPL-2.1-or-later
+
+The corresponding-source archive for each platform is attached to this release.
+See \`THIRD-PARTY-LICENSES\` and \`SOURCE-OFFER.md\` inside each archive."
+
+if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
+  echo "release $tag exists; uploading assets"
+  gh release upload "$tag" "${files[@]}" --repo "$repo" --clobber
+else
+  echo "creating release $tag"
+  gh release create "$tag" "${files[@]}" --repo "$repo" \
+    --title "BakBeat Transcoder $tag" \
+    --notes "$body" \
+    --prerelease="$prerelease"
+fi
+echo ""
+echo "=== published: https://github.com/$repo/releases/tag/$tag ==="

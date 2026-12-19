@@ -139,30 +139,38 @@ BBT_ATRACDENC_PATH="$EMBEDDED_TOOLS/atracdenc" \
 cargo test --locked --test alac_transcode -- --nocapture
 ```
 
-## CI distribution validation
+## Local distribution builds
 
-`assemble.yml`, `release.yml`, and `windows-build.yml` now run the strict suite after
-the production companion binaries are staged into `dist/` and before signing,
-packaging, upload, or publication:
+There is no GitHub Actions pipeline. `scripts/build.sh` builds every unit
+natively on the current host, reuses previously compiled units, stages them
+into `dist/`, and runs the strict suite before packaging:
 
+- each unit builds into its own cache directory and is reused when the locked
+  inputs are unchanged;
 - the strict suite uses `dist/ffmpeg`, `dist/ffprobe`, `dist/atracdenc`, and
   `dist/atracdenc-aal` through `BBT_*_PATH`;
 - fixture generation and BBT subprocesses use those same staged binaries;
 - `BBT_DISTRIBUTION_VALIDATION=1` makes missing tools or silent skips fatal;
 - the test helper prints paths, versions, hashes, source revision, and host;
-- a failing validation step prevents the later signing/package/release steps.
+- a failing validation step aborts the build before packaging.
 
 The source-built BBT used by Cargo tests is `CARGO_BIN_EXE_bbt`, not an
 installed application binary.
 
-The `bbt-only-release.yml` workflow intentionally does not run this validation:
-it stages only the BBT binary and no companion media tools. A full
-`assemble.yml`/`release.yml` run is required when companion binaries change or when
-distribution-toolchain validation is required.
+```bash
+scripts/build.sh                        # full build + validation + package
+scripts/build.sh --unit bbt             # build/refresh a single unit only
+scripts/build.sh --no-validate          # dev only: skip the strict suite
+```
+
+A `--unit` build stages only that binary and no companion media tools, so it
+does not run distribution-toolchain validation. A full `scripts/build.sh` run
+is required when companion binaries change or when distribution-toolchain
+validation is required.
 
 ## Packaged artifact smoke validation
 
-After the strict suite, the full workflows run the staged distribution
+After the strict suite, the full build runs the staged distribution
 executable itself:
 
 ```bash
@@ -198,7 +206,7 @@ GPL-3.0-or-later FFmpeg with `--enable-gpl`, `--enable-version3`,
 `--enable-libx264`, `--enable-libx265`, and `--enable-libxvid`, without
 `--enable-nonfree`.
 
-The workflows run these gates before the strict test suite:
+`scripts/build.sh` runs these gates before the strict test suite:
 
 ```bash
 python3 scripts/toolchain/verify_toolchain.py \

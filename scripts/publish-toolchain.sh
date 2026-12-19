@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Build the pinned deckard FFmpeg for the current host and publish ffmpeg/ffprobe
+# as release assets on the toolchain release (tagged by the pinned FFmpeg ref).
+#
+# Run this once per FFmpeg pin bump. Afterward scripts/build.sh downloads these
+# assets instead of compiling FFmpeg from source (which is the hours-long path).
+#
+#   scripts/publish-toolchain.sh            build + publish for this host
+#   scripts/publish-toolchain.sh --build-only   build without publishing
+#
+# Requires the GitHub CLI (gh) and push access. The assets are keyed by the
+# pinned ref (e.g. deckard-9.1-p9.2), so an existing release is updated in place.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+
+py() { python3 "$@"; }
+lock() {
+  py -c 'import functools,json,sys; print(functools.reduce(lambda d,k: d[k], sys.argv[2].split("."), json.load(open(sys.argv[1]))))' \
+    "$root/toolchain/toolchain.lock.json" "$1"
+}
+
+publish=1
+if [[ "${1:-}" == "--build-only" ]]; then publish=0; fi
+
+os="$(uname -s)"
+case "$os" in
+  Darwin) host_os=macos ;;
+  MINGW*|MSYS*|CYGWIN*) host_os=windows ;;
+  Linux) host_os=linux ;;
+  *) echo "unsupported host OS: $os" >&2; exit 2 ;;
+esac
+
+case "$host_os-$(uname -m)" in
+  macos-arm64)   platform=macos-arm64  target=macos-arm64 ;;
+  linux-x86_64)  platform=linux-x86_64 target=linux64 ;;
+  windows-x86_64) platform=windows-x86_64 target=win64 ;;
+  *) echo "unsupported platform" >&2; exit 2 ;;
+esac
+
+ref="$(lock ffmpeg.ref)"
+echo "building pinned FFmpeg $ref for $platform"
+
+rm -rf ffmpeg-build && mkdir -p ffmpeg-build
+bash scripts/toolchain/build_ffmpeg.sh "$target" ffmpeg-build
+
+if [[ "$host_os" != "windows" ]]; then
+  ffmpeg-build/ffmpeg -version | head -1
+  ffmpeg-build/ffmpeg -hide_banner -encoders | grep -qw libx264
+  ffmpeg-build/ffmpeg -hide_banner -encoders | grep -qw libx265
+  ffmpeg-build/ffmpeg -hide_banner -encoders | grep -qw libxvid
+  ffmpeg-build/ffmpeg -hide_banner -encoders | grep -qw libaom-av1
+else
+  test -f ffmpeg-build/ffmpeg.exe
+  test -f ffmpeg-build/ffprobe.exe
+fi
+if [[ "$host_os" == "macos" ]]; then
+  lipo -archs ffmpeg-build/ffmpeg | grep -qw arm64
+  ! otool -L ffmpeg-build/ffmpeg | grep -q libxvidcore
+fi
+
+mkdir -p pkg
+tar -czf "pkg/ffmpeg-$platform.tar.gz" -C ffmpeg-build .
+echo "built pkg/ffmpeg-$platform.tar.gz"
+
+if [[ "$publish" -eq 0 ]]; then
+  echo "not publishing (--build-only)"
+  exit 0
+fi
+
+command -v gh >/dev/null 2>&1 || { echo "error: GitHub CLI (gh) is required" >&2; exit 1; }
+repo="$(git remote get-url origin | sed -E 's#^.*github\.com[:/]##; s#\.git$##')"
+
+cd pkg
+for f in ffmpeg-*.tar.gz; do
+  py -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest()+"  "+sys.argv[1])' "$f"
+done > SHA256SUMS
+cat SHA256SUMS
+
+if gh release view "$ref" --repo "$repo" >/dev/null 2>&1; then
+  gh release upload "$ref" ./* --repo "$repo" --clobber
+else
+  gh release create "$ref" ./* --repo "$repo" \
+    --title "Toolchain FFmpeg $ref" \
+    --notes "Prebuilt GPL deckard FFmpeg/ffprobe for BakBeat Transcoder. Consumed by scripts/build.sh instead of compiling from source. Pinned in toolchain/toolchain.lock.json."
+fi
+echo ""
+echo "=== published: https://github.com/$repo/releases/tag/$ref ==="

@@ -82,10 +82,10 @@ format, video profile, and video level are verified when requested; level is a
 maximum constraint within the same codec's level representation. Video bitrate
 is measured but remains informational.
 
-## bbt-only releases
+## bbt-only builds
 
-The `bbt-v*` fast release path does not stage or validate FFmpeg, ffprobe, or
-atracdenc. Use the full `v*` test/deploy workflow when companion-toolchain
-validation is required.
+A single-unit build (`scripts/build.sh --unit bbt`) stages no FFmpeg, ffprobe,
+or atracdenc, so it does not run distribution-toolchain validation. Use the
+full `scripts/build.sh` when companion-toolchain validation is required.
 
 See also: [Bundled Vorbis encoder discrepancy](BBT-Vorbis-Bundled-Encoder.md).

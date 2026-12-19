@@ -25,10 +25,23 @@ __pycache__/
 *.pyc
 .DS_Store
 
-# Per-unit toolchain build outputs (transient CI/local build artifacts)
+# Per-unit toolchain build outputs (local build artifacts, reused across builds)
 ffmpeg-dist/
 atracdenc-dist/
 aal-dist/
 bbt-dist/
 netmd-dist/
 atracdenc-work/
+atracdenc-aal-work/
+netmd-work/
+ffmpeg-build/
+pkg/
+
+# Local distribution build outputs
+dist/
+source-dist/
+bbt-*.tar.gz
+bbt-*.tar.gz.asc
+bbt-*.zip
+bbt-*.zip.asc
+*.notarize.zip

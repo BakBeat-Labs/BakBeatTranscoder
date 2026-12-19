@@ -326,6 +326,26 @@ python3 scripts/toolchain/build_aal.py --output dist
 The selected paths are passed to every BBT subprocess, so fixture generation,
 direct inspection, and BBT execution use the same binaries.
 
+### Building release archives locally
+
+There is no CI/CD and no GitHub Actions dependency. Everything builds natively
+on the host you run it on:
+
+```bash
+scripts/build.sh                     # build all bundled tools, assemble dist/,
+                                     # validate, and package bbt-<platform>.tar.gz
+scripts/build.sh --unit bbt          # build/refresh one tool only
+scripts/sign.sh bbt-macos-arm64.tar.gz   # codesign+notarize / GPG / signtool
+scripts/publish.sh 1.2.3             # create the tag + GitHub Release when ready
+```
+
+Units are cached per tool (`ffmpeg-dist/`, `atracdenc-dist/`, `aal-dist/`,
+`bbt-dist/`, `netmd-dist/`) and reused when the locked inputs are unchanged.
+FFmpeg downloads the pinned published binaries when available; compile-from-
+source is only the fallback for a pin that has not been published yet (see
+`scripts/publish-toolchain.sh`). See `toolchain/README.md` and
+`docs/testing/toolchain.md` for details.
+
 Ordinary `cargo test` is development testing. It may use tools from `PATH`, and
 its results must not be described as distribution validation.
 
