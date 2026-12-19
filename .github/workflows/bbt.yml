@@ -5,13 +5,6 @@ name: Build bbt
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - 'src/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'scripts/toolchain/build_bbt.sh'
 
 jobs:
   bbt:

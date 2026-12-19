@@ -6,11 +6,6 @@ name: Build atracdenc-aal
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - 'scripts/toolchain/build_aal.py'
-      - 'toolchain/toolchain.lock.json'
 
 jobs:
   aal:

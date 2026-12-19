@@ -5,12 +5,6 @@ name: Build NetMD driver helper
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - '.github/scripts/build-netmd-driver.ps1'
-      - 'tools/netmd-driver-installer/**'
-      - 'toolchain/toolchain.lock.json'
 
 jobs:
   netmd:

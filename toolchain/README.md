@@ -38,7 +38,9 @@ bash scripts/toolchain/build_bbt.sh macos-arm64|linux-x86_64|windows-x86_64 <out
 ```
 
 Each embedded tool is built, cached, and versioned independently by its own
-workflow so a single tool can be updated without rebuilding the others:
+workflow so a single tool can be updated without rebuilding the others. The
+per-unit workflows are triggered manually (`workflow_dispatch`) — pushing to
+`main` does not build anything:
 
 - `.github/workflows/ffmpeg.yml` — deckard FFmpeg (GPL-3.0-or-later, a fork of
   FFmpeg 9.1 whose own modifications are LGPL-2.1-or-later, combined under GPL)
@@ -46,6 +48,12 @@ workflow so a single tool can be updated without rebuilding the others:
 - `.github/workflows/atracdenc-aal.yml` — atracdenc-aal (LGPL-2.1-or-later)
 - `.github/workflows/bbt.yml` — the Rust binary (MPL-2.0)
 - `.github/workflows/netmd.yml` — Windows NetMD driver helper (LGPL-3.0-or-later)
+
+To rebuild one tool, run its workflow manually (e.g. `bbt.yml`); it rebuilds
+only that unit and updates that unit's cache. `test.yml` (unsigned) and
+`deploy.yml` (signed release) then restore each unit from cache and rebuild only
+the ones whose inputs changed. `deploy.yml` is the only workflow that runs on
+push, and only for `v*.*.*` release tags.
 
 Reusable build logic lives in the top-level `.github/workflows/build-*.yml`
 workflows (GitHub requires reusable workflows directly under `.github/workflows/`,

@@ -6,11 +6,6 @@ name: Build atracdenc
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - 'scripts/toolchain/build_atracdenc.sh'
-      - 'toolchain/toolchain.lock.json'
 
 jobs:
   atracdenc:
