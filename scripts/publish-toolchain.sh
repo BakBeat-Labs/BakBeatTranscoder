@@ -39,11 +39,22 @@ case "$host_os-$(uname -m)" in
   *) echo "unsupported platform" >&2; exit 2 ;;
 esac
 
+exe=""; [ "$host_os" = "windows" ] && exe=".exe"
 ref="$(lock ffmpeg.ref)"
-echo "building pinned FFmpeg $ref for $platform"
+echo "publishing pinned FFmpeg $ref for $platform"
 
-rm -rf ffmpeg-build && mkdir -p ffmpeg-build
-bash scripts/toolchain/build_ffmpeg.sh "$target" ffmpeg-build
+# Reuse the cached unit build from scripts/build.sh when it matches the pin;
+# only compile from source when it is missing.
+if [[ -x "ffmpeg-dist/ffmpeg$exe" && -x "ffmpeg-dist/ffprobe$exe" ]] \
+   && [[ -f "ffmpeg-dist/.bbt-build-key" ]]; then
+  echo "reusing ffmpeg-dist/ (cached unit build)"
+  mkdir -p ffmpeg-build
+  cp "ffmpeg-dist/ffmpeg$exe" "ffmpeg-dist/ffprobe$exe" ffmpeg-build/
+else
+  echo "no cached FFmpeg build; compiling from source (one-time, per pin)"
+  rm -rf ffmpeg-build && mkdir -p ffmpeg-build
+  bash scripts/toolchain/build_ffmpeg.sh "$target" ffmpeg-build
+fi
 
 if [[ "$host_os" != "windows" ]]; then
   ffmpeg-build/ffmpeg -version | head -1
