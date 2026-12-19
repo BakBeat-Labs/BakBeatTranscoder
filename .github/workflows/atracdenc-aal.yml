@@ -25,7 +25,7 @@ jobs:
             runner: ubuntu-latest
           - platform: windows-x86_64
             runner: windows-latest
-    uses: ./.github/workflows/build/build-atracdenc-aal.yml
+    uses: ./.github/workflows/build-atracdenc-aal.yml
     with:
       platform: ${{ matrix.platform }}
       runner: ${{ matrix.runner }}

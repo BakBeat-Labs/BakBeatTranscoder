@@ -47,7 +47,9 @@ workflow so a single tool can be updated without rebuilding the others:
 - `.github/workflows/bbt.yml` — the Rust binary (MPL-2.0)
 - `.github/workflows/netmd.yml` — Windows NetMD driver helper (LGPL-3.0-or-later)
 
-Reusable build logic lives in `.github/workflows/build/*.yml`; `test.yml`
+Reusable build logic lives in the top-level `.github/workflows/build-*.yml`
+workflows (GitHub requires reusable workflows directly under `.github/workflows/`,
+not in a subdirectory); `test.yml`
 (unsigned) and `deploy.yml` (signed release) assemble the per-unit artifacts and
 run strict distribution validation, compliance generation, and packaging.
 `windows-build.yml` assembles an unsigned Windows archive on demand.

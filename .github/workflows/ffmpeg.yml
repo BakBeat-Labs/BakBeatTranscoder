@@ -28,7 +28,7 @@ jobs:
           # FFmpeg-Builds cross-compiles Windows from a Linux host via Docker.
           - platform: windows-x86_64
             runner: ubuntu-latest
-    uses: ./.github/workflows/build/build-ffmpeg.yml
+    uses: ./.github/workflows/build-ffmpeg.yml
     with:
       platform: ${{ matrix.platform }}
       runner: ${{ matrix.runner }}

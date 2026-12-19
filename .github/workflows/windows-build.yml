@@ -11,35 +11,35 @@ on:
 jobs:
   ffmpeg:
     name: Build FFmpeg
-    uses: ./.github/workflows/build/build-ffmpeg.yml
+    uses: ./.github/workflows/build-ffmpeg.yml
     with:
       platform: windows-x86_64
       runner: ubuntu-latest
 
   atracdenc:
     name: Build atracdenc
-    uses: ./.github/workflows/build/build-atracdenc.yml
+    uses: ./.github/workflows/build-atracdenc.yml
     with:
       platform: windows-x86_64
       runner: windows-latest
 
   atracdenc-aal:
     name: Build atracdenc-aal
-    uses: ./.github/workflows/build/build-atracdenc-aal.yml
+    uses: ./.github/workflows/build-atracdenc-aal.yml
     with:
       platform: windows-x86_64
       runner: windows-latest
 
   bbt:
     name: Build bbt
-    uses: ./.github/workflows/build/build-bbt.yml
+    uses: ./.github/workflows/build-bbt.yml
     with:
       platform: windows-x86_64
       runner: windows-latest
 
   netmd:
     name: Build NetMD helper
-    uses: ./.github/workflows/build/build-netmd.yml
+    uses: ./.github/workflows/build-netmd.yml
     with:
       platform: windows-x86_64
       runner: windows-latest

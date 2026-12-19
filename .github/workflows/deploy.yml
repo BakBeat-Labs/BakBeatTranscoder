@@ -59,7 +59,7 @@ jobs:
             runner: ubuntu-latest
           - platform: windows-x86_64
             runner: ubuntu-latest
-    uses: ./.github/workflows/build/build-ffmpeg.yml
+    uses: ./.github/workflows/build-ffmpeg.yml
     with:
       platform: ${{ matrix.platform }}
       runner: ${{ matrix.runner }}
@@ -76,7 +76,7 @@ jobs:
             runner: ubuntu-latest
           - platform: windows-x86_64
             runner: windows-latest
-    uses: ./.github/workflows/build/build-atracdenc.yml
+    uses: ./.github/workflows/build-atracdenc.yml
     with:
       platform: ${{ matrix.platform }}
       runner: ${{ matrix.runner }}
@@ -93,7 +93,7 @@ jobs:
             runner: ubuntu-latest
           - platform: windows-x86_64
             runner: windows-latest
-    uses: ./.github/workflows/build/build-atracdenc-aal.yml
+    uses: ./.github/workflows/build-atracdenc-aal.yml
     with:
       platform: ${{ matrix.platform }}
       runner: ${{ matrix.runner }}
@@ -110,14 +110,14 @@ jobs:
             runner: ubuntu-latest
           - platform: windows-x86_64
             runner: windows-latest
-    uses: ./.github/workflows/build/build-bbt.yml
+    uses: ./.github/workflows/build-bbt.yml
     with:
       platform: ${{ matrix.platform }}
       runner: ${{ matrix.runner }}
 
   netmd:
     name: Build NetMD helper
-    uses: ./.github/workflows/build/build-netmd.yml
+    uses: ./.github/workflows/build-netmd.yml
     with:
       platform: windows-x86_64
       runner: windows-latest
