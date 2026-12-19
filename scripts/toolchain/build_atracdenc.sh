@@ -10,7 +10,10 @@
 set -euo pipefail
 
 work="${1:?usage: build_atracdenc.sh <work-dir> <output-dir>}"
-out="${2:?usage: build_atracdenc.sh <work-dir> <output-dir>}"
+# Absolute output path: the build runs `cd "$work"`, so a relative output
+# directory would resolve inside the work dir and the staged binary, relink kit,
+# and everything written to $out later would land (or fail) in the wrong place.
+out="$(cd "${2:?usage: build_atracdenc.sh <work-dir> <output-dir>}" && pwd)"
 mkdir -p "$out/relink"
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 
@@ -33,10 +36,14 @@ atracdenc_repo="$(lock 'tools.atracdenc.source')"
 atracdenc_rev="$(lock 'tools.atracdenc.revision')"
 
 exe=""; [ "${is_win:-}" ] && exe=".exe"
-sndfile_prefix="$work/libsndfile-install"
 
 rm -rf "$work"; mkdir -p "$work"
 cd "$work"
+# Absolute prefix: CMAKE_PREFIX_PATH entries that are relative are not resolved
+# against the build script's cwd, so a relative prefix silently fell back to a
+# host-installed libsndfile (e.g. Homebrew). An absolute path keeps find_package
+# pinned to the locked static build on every host.
+sndfile_prefix="$(pwd)/libsndfile-install"
 
 # ── libsndfile (static) ──────────────────────────────────────────────────────
 git clone --quiet --depth 1 --branch 1.2.2 "$libsndfile_repo" libsndfile-src

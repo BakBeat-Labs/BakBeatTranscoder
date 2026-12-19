@@ -197,25 +197,29 @@ download_published_ffmpeg() {
   ref="$(lock ffmpeg.ref)"
   local base="https://github.com/$repo_owner_repo/releases/download/$ref"
   local asset="ffmpeg-$platform.tar.gz"
-  local tmp; tmp="$(mktemp -d)"
-  trap 'rm -rf "$tmp"' RETURN
-
-  if ! curl -fsSL -o "$tmp/ffmpeg.tar.gz" "$base/$asset" \
-     || ! curl -fsSL -o "$tmp/SHA256SUMS" "$base/SHA256SUMS"; then
-    return 1
+  local tmp
+  tmp="$(mktemp -d)"
+  local rc=1
+  if curl -fsSL -o "$tmp/ffmpeg.tar.gz" "$base/$asset" \
+     && curl -fsSL -o "$tmp/SHA256SUMS" "$base/SHA256SUMS"; then
+    local expected actual
+    expected="$(awk -v a="$asset" '$2 == a {print $1}' "$tmp/SHA256SUMS")"
+    if [[ -n "$expected" ]]; then
+      actual="$(hashfile "$tmp/ffmpeg.tar.gz")"
+      if [[ "$expected" == "$actual" ]]; then
+        rm -rf ffmpeg-dist && mkdir -p ffmpeg-dist
+        tar -xzf "$tmp/ffmpeg.tar.gz" -C ffmpeg-dist
+        echo "downloaded published FFmpeg binaries for $ref"
+        rc=0
+      else
+        echo "published FFmpeg checksum mismatch for $asset" >&2
+      fi
+    else
+      echo "published FFmpeg SHA256SUMS missing $asset" >&2
+    fi
   fi
-  local expected actual
-  expected="$(awk -v a="$asset" '$2 == a {print $1}' "$tmp/SHA256SUMS")"
-  [[ -n "$expected" ]] || { echo "published FFmpeg SHA256SUMS missing $asset" >&2; return 1; }
-  actual="$(hashfile "$tmp/ffmpeg.tar.gz")"
-  if [[ "$expected" != "$actual" ]]; then
-    echo "published FFmpeg checksum mismatch for $asset" >&2
-    return 1
-  fi
-  rm -rf ffmpeg-dist && mkdir -p ffmpeg-dist
-  tar -xzf "$tmp/ffmpeg.tar.gz" -C ffmpeg-dist
-  echo "downloaded published FFmpeg binaries for $ref"
-  return 0
+  rm -rf "$tmp"
+  return "$rc"
 }
 
 build_unit() {
@@ -307,7 +311,7 @@ fi
 echo ""
 echo "=== assembling dist/ ==="
 rm -rf dist && mkdir -p dist
-cp ffmpeg-dist/ffmpeg* dist/
+cp "ffmpeg-dist/ffmpeg$exe" "ffmpeg-dist/ffprobe$exe" dist/
 cp atracdenc-dist/atracdenc* dist/
 cp -R atracdenc-dist/relink dist/relink
 cp aal-dist/atracdenc-aal* dist/
