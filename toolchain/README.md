@@ -34,7 +34,7 @@ Everything builds natively on the host you run it on. Per-unit build scripts
 (each reads its pins from `toolchain/toolchain.lock.json`):
 
 ```bash
-bash scripts/toolchain/build_ffmpeg.sh linux64|win64|macos-arm64 <output-dir>   # deckard FFmpeg + ffprobe
+bash scripts/toolchain/build_ffmpeg.sh linux64|macos-arm64 <output-dir>       # deckard FFmpeg + ffprobe (Windows reuses Deckard MSVC output)
 bash scripts/toolchain/build_atracdenc.sh <work-dir> <output-dir>              # atracdenc + libsndfile + relink kit
 python3 scripts/toolchain/build_aal.py --output dist  # add --osx-arch arm64 on macOS (atracdenc-aal)
 bash scripts/toolchain/build_bbt.sh macos-arm64|linux-x86_64|windows-x86_64 <output-dir>
@@ -63,10 +63,20 @@ scripts/build.sh --no-validate        # dev only: skip strict validation
   (tagged by the FFmpeg ref); a source build is only the fallback for a pin that
   has not been published yet. Publish them once per pin with
   `scripts/publish-toolchain.sh` so later builds are seconds, not hours.
+- On Windows, FFmpeg is reused from the completed Deckard MSVC build output
+  (default sibling `../deckard-ffmpeg/build-win64/out`; override with
+  `BBT_DECKARD_FFMPEG_OUT`). The Windows build uses the Deckard shared-library
+  layout and bundles the FFmpeg DLLs plus the required MSVC runtime DLLs
+  (`vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll`). The Windows
+  platform override and dependency pins are recorded in
+  `toolchain/toolchain.lock.json`; macOS/Linux keep the existing configuration.
+- The Windows NetMD helper can be reused from a previously built distribution
+  with `BBT_NETMD_REUSE_DIR` when the WDK 8.0 redistributable components needed
+  by libwdi are unavailable locally.
 - The full run assembles `dist/`, runs strict distribution validation, generates
-  compliance materials, runs the packaged smoke test, generates the
-  corresponding-source archive, and packages `bbt-<platform>.tar.gz` (or
-  `.zip` on Windows).
+  the corresponding-source archive, generates compliance materials, runs the
+  packaged smoke test, and packages `bbt-<platform>.tar.gz` (or `.zip` on
+  Windows).
 
 Signing and publishing are separate, local, and only when you choose:
 

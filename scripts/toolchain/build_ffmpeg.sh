@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # Build the pinned FFmpeg (deckard-ffmpeg) for a target platform.
 #
-#   build_ffmpeg.sh linux64|win64|macos-arm64 <output-dir>
+#   build_ffmpeg.sh linux64|macos-arm64 <output-dir>
 #
-# Linux and Windows are built from source with the pinned FFmpeg-Builds scripts
-# (Docker, x86_64 Linux host; win64 is cross-compiled). macOS builds from source
-# with the pinned FFmpeg-arm-silicon scripts (Apple Silicon) using the deckard
-# source patch.
+# Linux is built from source with the pinned FFmpeg-Builds scripts (Docker,
+# x86_64 Linux host). macOS builds from source with the pinned
+# FFmpeg-arm-silicon scripts (Apple Silicon) using the deckard source patch.
+# Windows is not built here: scripts/build.sh reuses the local Deckard MSVC
+# shared-library build output (see toolchain/toolchain.lock.json).
 set -euo pipefail
 
-target="${1:?usage: build_ffmpeg.sh linux64|win64|macos-arm64 <output-dir>}"
-mkdir -p "${2:?usage: build_ffmpeg.sh linux64|win64|macos-arm64 <output-dir>}"
+target="${1:?usage: build_ffmpeg.sh linux64|macos-arm64 <output-dir>}"
+mkdir -p "${2:?usage: build_ffmpeg.sh linux64|macos-arm64 <output-dir>}"
 out="$(cd "$2" && pwd)"
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 
@@ -89,12 +90,16 @@ EOF
     ;;
 
   linux64) platform=linux-x86_64 exe="" ;;
-  win64) platform=windows-x86_64 exe=".exe" ;;
+  win64)
+    echo "Windows FFmpeg is reused from the local Deckard MSVC build output." >&2
+    echo "Run scripts/build.sh --unit ffmpeg (or set BBT_DECKARD_FFMPEG_OUT)." >&2
+    exit 2
+    ;;
   *) echo "unsupported target: $target" >&2; exit 2 ;;
 esac
 
-# ── Linux / Windows (FFmpeg-Builds, Docker) ─────────────────────────────────
-if [[ "$target" == "linux64" || "$target" == "win64" ]]; then
+# ── Linux (FFmpeg-Builds, Docker) ────────────────────────────────────────────
+if [[ "$target" == "linux64" ]]; then
   work="$(mktemp -d)"
   trap 'rm -rf "$work"' EXIT
   git clone --quiet "$(lock "platforms.$platform.source_correspondence.build_repo")" "$work/builds"
@@ -107,10 +112,7 @@ if [[ "$target" == "linux64" || "$target" == "win64" ]]; then
     ./build.sh "$target" gpl 9.1
 
   mkdir "$work/unpacked"
-  case "$target" in
-    linux64) tar -xJf artifacts/ffmpeg-*.tar.xz -C "$work/unpacked" ;;
-    win64) unzip -q artifacts/ffmpeg-*.zip -d "$work/unpacked" ;;
-  esac
+  tar -xJf artifacts/ffmpeg-*.tar.xz -C "$work/unpacked"
   cp "$work"/unpacked/*/bin/ffmpeg"$exe" "$work"/unpacked/*/bin/ffprobe"$exe" "$out/"
 fi
 

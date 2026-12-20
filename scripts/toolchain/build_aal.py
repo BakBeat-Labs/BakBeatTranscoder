@@ -81,6 +81,7 @@ def main() -> int:
     configure = [
         "cmake", "-S", str(source), "-B", str(build),
         "-DCMAKE_BUILD_TYPE=Release",
+        "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
         "-DAAL_BUILD_GUI=OFF",
         f"-DBUILD_TESTING={'OFF' if args.skip_tests else 'ON'}",
     ]
@@ -90,7 +91,22 @@ def main() -> int:
         configure.append(f"-DCMAKE_OSX_DEPLOYMENT_TARGET={args.osx_deployment_target}")
     if os.name == "nt":
         # Self-contained executable: no Visual C++ redistributable requirement.
-        configure += ["-DCMAKE_POLICY_DEFAULT_CMP0091=NEW", "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"]
+        # The upstream conformance test uses std::to_string without including
+        # <string>; MSVC's standard headers do not provide it transitively.
+        # Force-include a C-safe shim so C sources are unaffected, and retain
+        # the normal MSVC C++ defaults (/EHsc etc.) when overriding the flags.
+        build.mkdir(parents=True, exist_ok=True)
+        force_include = build / "msvc_force_include.h"
+        force_include.write_text(
+            "#ifdef __cplusplus\n#include <string>\n#endif\n", encoding="ascii"
+        )
+        configure += [
+            "-A", "x64",
+            "-DCMAKE_POLICY_DEFAULT_CMP0091=NEW",
+            "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded",
+            "-DCMAKE_CXX_FLAGS=/DWIN32 /D_WINDOWS /W3 /GR /EHsc /FI"
+            + force_include.resolve().as_posix(),
+        ]
     run(configure)
     run(["cmake", "--build", str(build), "--config", "Release", "--parallel"])
     if not args.skip_tests:

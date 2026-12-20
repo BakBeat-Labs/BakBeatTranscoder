@@ -25,6 +25,20 @@ case "$target" in
     cp target/x86_64-unknown-linux-musl/release/bbt "$out/bbt"
     ;;
   windows-x86_64)
+    # Git for Windows ships /usr/bin/link.exe (GNU link), which can shadow the
+    # MSVC linker when Rust is invoked from Git Bash. Prefer the MSVC toolchain
+    # directory that provides cl.exe.
+    if command -v cl >/dev/null 2>&1; then
+      msvc_bin="$(dirname "$(command -v cl)")"
+      export PATH="$msvc_bin:$PATH"
+      if [[ -z "${CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER:-}" && -x "$msvc_bin/link.exe" ]]; then
+        if command -v cygpath >/dev/null 2>&1; then
+          export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="$(cygpath -w "$msvc_bin/link.exe")"
+        else
+          export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="$msvc_bin/link.exe"
+        fi
+      fi
+    fi
     cargo build --release --locked
     cp target/release/bbt.exe "$out/bbt.exe"
     ;;

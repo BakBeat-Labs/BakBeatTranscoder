@@ -394,15 +394,227 @@
     "windows-x86_64": {
       "build": "source",
       "ffmpeg": "ffmpeg",
-      "patches": [
-        "patches/ffmpeg-builds-use-deckard-ffmpeg.patch"
+      "ffmpeg_override": {
+        "version": "9.1-deckard-p9.2",
+        "source": "https://github.com/Mainframe79/deckard-ffmpeg.git",
+        "ref": "bakbeat-win64",
+        "revision": "8d5fc0d8d39e06002ba73686dc39867389c3106e",
+        "upstream_source": "https://github.com/timsoret/deckard-ffmpeg.git",
+        "upstream_ref": "deckard-9.1-p9.2",
+        "upstream_revision": "1bf97861edf752a3b5a7b9332e4c0ae1f1bccd93",
+        "license": "GPL-3.0-or-later",
+        "license_text": "licenses/GPL-3.0.txt",
+        "build_profile": "BakBeat",
+        "build_mode": "Release",
+        "build_scripts": [
+          "scripts/build_win64_msvc.ps1",
+          "scripts/build_win64_bakbeat_deps.ps1"
+        ],
+        "compiler": "Microsoft (R) C/C++ Optimizing Compiler Version 19.52.37032 for x64",
+        "compiler_version": "19.52.37032",
+        "toolset": "MSVC 14.52.37025",
+        "linkage": "shared",
+        "shared_libraries": [
+          "avcodec-63.dll",
+          "avformat-63.dll",
+          "avutil-61.dll",
+          "avfilter-12.dll",
+          "swscale-10.dll",
+          "swresample-7.dll"
+        ],
+        "runtime_dependencies": [
+          "vcruntime140.dll",
+          "vcruntime140_1.dll"
+        ],
+        "configure": [
+          "--toolchain=msvc",
+          "--arch=x86_64",
+          "--target-os=win64",
+          "--prefix=C:/b/ff/o",
+          "--extra-version=deckard-p9.2",
+          "--enable-shared",
+          "--disable-static",
+          "--disable-debug",
+          "--disable-doc",
+          "--disable-avdevice",
+          "--disable-network",
+          "--disable-unstable",
+          "--disable-faan",
+          "--disable-pixelutils",
+          "--disable-resource-compression",
+          "--disable-everything",
+          "--enable-ffmpeg",
+          "--enable-ffprobe",
+          "--enable-avcodec",
+          "--enable-avformat",
+          "--enable-avutil",
+          "--enable-swscale",
+          "--enable-swresample",
+          "--enable-avfilter",
+          "--enable-zlib",
+          "--enable-libdav1d",
+          "--enable-d3d11va",
+          "--enable-d3d12va",
+          "--enable-dxva2",
+          "--enable-mediafoundation",
+          "--enable-lto",
+          "--enable-protocol=file,pipe",
+          "--enable-decoder=h264,hevc,vp8,vp9,av1,libdav1d,prores,dnxhd,mjpeg,mpeg4,mpeg2video,vc1,wmv3,flv,vp6,vp6f,vp6a,flashsv,flashsv2,gif,apng,png,exr,dpx,tiff,targa,webp,bmp,ppm,rawvideo,v210,ffv1,cfhd,utvideo,jpeg2000,aac,aac_latm,mp3,mp2,opus,vorbis,flac,alac,ac3,eac3,dca,truehd,mlp,nellymoser,adpcm_swf,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,pcm_f64le,pcm_u8,subrip,srt,ass,ssa,webvtt,movtext,dvdsub,pgssub,text,wmav2,adpcm_ima_amv,amv",
+          "--enable-hwaccel=h264_d3d11va,h264_d3d11va2,h264_d3d12va,h264_dxva2,hevc_d3d11va,hevc_d3d11va2,hevc_d3d12va,hevc_dxva2,vp9_d3d11va,vp9_d3d11va2,vp9_d3d12va,vp9_dxva2,av1_d3d11va,av1_d3d11va2,av1_d3d12va,av1_dxva2,mpeg2_d3d11va,mpeg2_d3d11va2,mpeg2_d3d12va,mpeg2_dxva2,vc1_d3d11va,vc1_d3d11va2,vc1_d3d12va,vc1_dxva2,wmv3_d3d11va,wmv3_d3d11va2,wmv3_d3d12va,wmv3_dxva2",
+          "--enable-encoder=h264_mf,hevc_mf,aac_mf,gif,rawvideo,pcm_s16le,movtext,aac,pcm_s16le,pcm_s24le,pcm_f32le,libmp3lame,flac,libopus,wmav2,alac,pcm_s16be,pcm_s32le,adpcm_ima_amv,amv,libx264,libx265,mpeg4,mpeg2video,libxvid,mjpeg,libvpx_vp8,libvpx_vp9,vorbis,libaom_av1,libvorbis",
+          "--enable-demuxer=mov,matroska,avi,flv,mpegts,mpegps,mxf,ogg,wav,flac,mp3,aac,aiff,gif,image2,image2pipe,rawvideo,srt,ass,webvtt,apng,webp,png_pipe,exr_pipe,dpx_pipe,tiff_pipe,jpeg_pipe,bmp_pipe,ppm_pipe,image_j2k_pipe,concat,asf,ivf,mpegvideo",
+          "--enable-muxer=mp4,mov,matroska,webm,gif,rawvideo,wav,null,avi,mpegts,mpeg1system,mpeg2video,ogg,mp3,flac,asf,aiff,amv,ivf,adts,ipod,image2",
+          "--enable-parser=h264,hevc,vp8,vp9,av1,mpeg4video,mpegvideo,vc1,aac,aac_latm,mpegaudio,opus,vorbis,flac,ac3,dca,mjpeg,png,webp,bmp,gif,jpeg2000",
+          "--enable-bsf=h264_mp4toannexb,hevc_mp4toannexb,aac_adtstoasc,av1_frame_split,av1_frame_merge,extract_extradata,filter_units,vp9_superframe,av1_metadata,h264_metadata,hevc_metadata",
+          "--enable-filter=scale,fps,trim,setpts,split,palettegen,paletteuse,format,aformat,anull,null,buffer,buffersink,abuffer,abuffersink,crop,aresample,setparams,atrim,asetpts",
+          "--enable-gpl",
+          "--enable-version3",
+          "--enable-libx264",
+          "--enable-libx265",
+          "--enable-libxvid",
+          "--enable-libmp3lame",
+          "--enable-libopus",
+          "--enable-libvpx",
+          "--enable-libaom",
+          "--enable-libvorbis",
+          "--extra-cflags=-IC:/b/ff/b/deps/prefix-bakbeat/include -IC:/b/ff/b/prefix-zlib/include -MD -O2 -Ob2 -Gy -Gw -Oi",
+          "--extra-cxxflags=-IC:/b/ff/b/deps/prefix-bakbeat/include -IC:/b/ff/b/prefix-zlib/include -MD -O2 -Ob2 -Gy -Gw -Oi",
+          "--extra-ldflags=-LIBPATH:C:/b/ff/b/deps/prefix-bakbeat/lib -LIBPATH:C:/b/ff/b/prefix-zlib/lib -OPT:REF -OPT:ICF -Brepro -PDBALTPATH:none"
+        ],
+        "required_configure": [
+          "--toolchain=msvc",
+          "--arch=x86_64",
+          "--target-os=win64",
+          "--enable-shared",
+          "--disable-static",
+          "--enable-ffmpeg",
+          "--enable-ffprobe",
+          "--enable-gpl",
+          "--enable-version3",
+          "--enable-libx264",
+          "--enable-libx265",
+          "--enable-libxvid",
+          "--enable-libmp3lame",
+          "--enable-libopus",
+          "--enable-libvpx",
+          "--enable-libaom",
+          "--enable-libvorbis",
+          "--enable-libdav1d",
+          "--enable-d3d11va",
+          "--enable-d3d12va",
+          "--enable-dxva2",
+          "--enable-mediafoundation",
+          "--enable-lto",
+          "--disable-network"
+        ],
+        "forbidden_configure": [
+          "--enable-nonfree",
+          "--enable-static",
+          "--disable-shared"
+        ]
+      },
+      "ffmpeg_dependencies": [
+        {
+          "name": "x264",
+          "source": "https://code.videolan.org/videolan/x264.git",
+          "ref": "stable",
+          "revision": "b35605ace3ddf7c1a5d67a2eb553f034aef41d55",
+          "license": "GPL-2.0-or-later",
+          "relationship": "statically linked into FFmpeg"
+        },
+        {
+          "name": "x265",
+          "source": "https://bitbucket.org/multicoreware/x265_git.git",
+          "ref": "4.1",
+          "revision": "1d117bed4747758b51bd2c124d738527e30392cb",
+          "license": "GPL-2.0-or-later",
+          "relationship": "statically linked into FFmpeg"
+        },
+        {
+          "name": "xvidcore",
+          "source": "https://downloads.xvid.com/downloads/xvidcore-1.3.7.tar.bz2",
+          "ref": "1.3.7",
+          "source_sha256": "aeeaae952d4db395249839a3bd03841d6844843f5a4f84c271ff88f7aa1acff7",
+          "license": "GPL-2.0-or-later",
+          "relationship": "statically linked into FFmpeg"
+        },
+        {
+          "name": "zlib-ng",
+          "source": "https://github.com/zlib-ng/zlib-ng.git",
+          "ref": "2.3.3",
+          "revision": "12731092979c6d07f42da27da673a9f6c7b13586",
+          "license": "Zlib",
+          "relationship": "statically linked into FFmpeg"
+        },
+        {
+          "name": "dav1d",
+          "source": "https://code.videolan.org/videolan/dav1d.git",
+          "ref": "12da134",
+          "revision": "12da134eb39c7889724a90286e8383312cc62d0e",
+          "license": "BSD-2-Clause",
+          "relationship": "statically linked into FFmpeg"
+        },
+        {
+          "name": "lame",
+          "source": "https://github.com/zlargon/lame.git",
+          "ref": "default-branch-at-lock-time",
+          "revision": "59a722d49e9f2bea65917dcdd17b94c710a02f0c",
+          "license": "LGPL-2.0-or-later",
+          "relationship": "statically linked into FFmpeg"
+        },
+        {
+          "name": "libogg",
+          "source": "https://github.com/xiph/ogg.git",
+          "ref": "v1.3.6",
+          "revision": "be05b13e98b048f0b5a0f5fa8ce514d56db5f822",
+          "license": "BSD-3-Clause",
+          "relationship": "statically linked into FFmpeg"
+        },
+        {
+          "name": "libvorbis",
+          "source": "https://github.com/xiph/vorbis.git",
+          "ref": "v1.3.7",
+          "revision": "0657aee69dec8508a0011f47f3b69d7538e9d262",
+          "license": "BSD-3-Clause",
+          "relationship": "statically linked into FFmpeg"
+        },
+        {
+          "name": "libvpx",
+          "source": "https://github.com/webmproject/libvpx.git",
+          "ref": "v1.15.2",
+          "revision": "d168454ecd099805c675d4a98c66f4891373302a",
+          "license": "BSD-3-Clause",
+          "relationship": "statically linked into FFmpeg"
+        },
+        {
+          "name": "opus",
+          "source": "https://github.com/xiph/opus.git",
+          "ref": "v1.5.2",
+          "revision": "ddbe48383984d56acd9e1ab6a090c54ca6b735a6",
+          "license": "BSD-3-Clause",
+          "relationship": "statically linked into FFmpeg"
+        },
+        {
+          "name": "aom",
+          "source": "https://aomedia.googlesource.com/aom",
+          "ref": "v3.12.1",
+          "revision": "10aece4157eb79315da205f39e19bf6ab3ee30d0",
+          "license": "BSD-2-Clause",
+          "relationship": "statically linked into FFmpeg"
+        }
       ],
-      "archive": "bbt-windows-x86_64-unsigned.zip",
-      "source_correspondence": {
-        "build_repo": "https://github.com/FFmpeg-Builds/FFmpeg-Builds.git",
-        "build_revision": "451e14d68f79cb7aa7916ff7f50961fc306ffb1f",
-        "references": "toolchain/btbn-source-references.json"
-      }
+      "msvc_runtime": {
+        "toolset": "14.52.37025",
+        "compiler_version": "19.52.37032",
+        "libraries": [
+          "vcruntime140.dll",
+          "vcruntime140_1.dll",
+          "msvcp140.dll"
+        ],
+        "license": "Microsoft Visual C++ Redistributable",
+        "license_text": "licenses/msvc/Redist.txt"
+      },
+      "archive": "bbt-windows-x86_64-unsigned.zip"
     }
   },
   "rust": {

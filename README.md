@@ -341,10 +341,13 @@ scripts/publish.sh 1.2.3             # create the tag + GitHub Release when read
 
 Units are cached per tool (`ffmpeg-dist/`, `atracdenc-dist/`, `aal-dist/`,
 `bbt-dist/`, `netmd-dist/`) and reused when the locked inputs are unchanged.
-FFmpeg downloads the pinned published binaries when available; compile-from-
-source is only the fallback for a pin that has not been published yet (see
-`scripts/publish-toolchain.sh`). See `toolchain/README.md` and
-`docs/testing/toolchain.md` for details.
+On macOS/Linux, FFmpeg downloads the pinned published binaries when available;
+compile-from-source is only the fallback for a pin that has not been published
+yet (see `scripts/publish-toolchain.sh`). On Windows, FFmpeg is reused from the
+completed Deckard MSVC build output (default sibling
+`../deckard-ffmpeg/build-win64/out`, override with `BBT_DECKARD_FFMPEG_OUT`),
+and the distribution bundles the FFmpeg DLLs and required MSVC runtime DLLs.
+See `toolchain/README.md` and `docs/testing/toolchain.md` for details.
 
 Ordinary `cargo test` is development testing. It may use tools from `PATH`, and
 its results must not be described as distribution validation.
@@ -423,7 +426,10 @@ enable `--enable-nonfree`.
 
 FFmpeg, ffprobe, atracdenc, atracdenc-aal (LGPL-2.1-or-later), and the Windows
 NetMD helper are separate
-executables. They are not linked into `bbt` or the BakBeat applications.
+executables. They are not linked into `bbt` or the BakBeat applications. On
+Windows, FFmpeg uses the Deckard shared-library layout; the distribution bundles
+the FFmpeg DLLs and the Microsoft Visual C++ runtime DLLs required by the
+MSVC-built binaries.
 
 The exact pinned sources, revisions, archive checksums, patches, configure
 lines, build scripts, binary manifests, SBOM, and license texts are recorded in:

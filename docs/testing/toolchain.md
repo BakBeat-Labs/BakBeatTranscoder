@@ -157,6 +157,40 @@ into `dist/`, and runs the strict suite before packaging:
 The source-built BBT used by Cargo tests is `CARGO_BIN_EXE_bbt`, not an
 installed application binary.
 
+### Windows Deckard shared FFmpeg layout
+
+On Windows, the FFmpeg unit reuses the completed Deckard MSVC build output
+instead of rebuilding FFmpeg or downloading the FFmpeg-Builds archive. The
+default location is the sibling checkout `../deckard-ffmpeg/build-win64/out`;
+set `BBT_DECKARD_FFMPEG_OUT` to point elsewhere. The build copies `ffmpeg.exe`,
+`ffprobe.exe`, the six FFmpeg DLLs (`avcodec-63.dll`, `avformat-63.dll`,
+`avutil-61.dll`, `avfilter-12.dll`, `swscale-10.dll`, `swresample-7.dll`), the
+Deckard license/attribution files, and the required MSVC runtime DLLs
+(`vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll`) into `dist/`. The
+MSVC runtime directory can be overridden with `BBT_MSVC_RUNTIME_DIR`; the
+Visual Studio `Redist.txt` pointer can be overridden with
+`BBT_MSVC_REDIST_TXT`.
+
+`verify_toolchain.py` validates the Windows platform override in
+`toolchain/toolchain.lock.json` (Deckard fork commit, upstream revision,
+compiler, shared linkage, configure flags, encoders/decoders, and license) and
+inspects every PE image in `dist/` for x64 architecture, allowed FFmpeg DLL
+imports, bundled MSVC runtime DLLs, and unresolved or forbidden codec imports.
+
+The Deckard production FFmpeg is intentionally built without `lavfi` and the
+test source filters (`sine`, `testsrc`, `aevalsrc`, `noise`). On Windows the
+full lavfi-fixture integration suite is therefore not run against the
+distribution; the build runs the unit test suite (excluding the one unit test
+that generates an AAC fixture through `lavfi`) and then runs the packaged
+distribution smoke test below, which uses only the bundled executables and
+DLLs.
+
+The Windows NetMD driver helper can be reused from a previously built
+distribution with `BBT_NETMD_REUSE_DIR` when the WDK 8.0 redistributable
+components needed by libwdi are not installed locally. The reuse path checks
+the helper source, build script, and pinned libwdi revision against the
+corresponding-source archive.
+
 ```bash
 scripts/build.sh                        # full build + validation + package
 scripts/build.sh --unit bbt             # build/refresh a single unit only
@@ -185,17 +219,24 @@ pwsh -NoProfile -File scripts/validate-distribution.ps1 -Dist dist
 
 The smoke check clears BBT environment overrides and validates:
 
+- required executables, FFmpeg DLLs, and MSVC runtime DLLs are present;
+- `checksums.sha256` covers every file in the distribution and matches;
 - executable-relative discovery through `bbt check`;
+- runtime dependency resolution with `PATH` restricted to the distribution and
+  Windows system directories;
+- functional x264/x265/Xvid/AV1 encoding and ffprobe inspection;
 - native audio probing;
 - ASF/WMA probing;
 - 24-bit to 16-bit FLAC preparation;
+- ATRAC3plus encoding through `bbt` and the bundled `atracdenc` (OMA output);
+- H.264/AAC MP4 video transcoding through `bbt`;
 - a bit-exact AAL encode/decode round trip;
 - measured manifest properties;
 - standalone artifact verification.
 
 This is a small smoke check, not a second comprehensive test suite. It uses the
 release-built staged `bbt`; Cargo integration tests use the source-built test
-executable. The two are related but not claimed to be byte-identical.
+executable. The two are related but are not claimed to be byte-identical.
 
 ## Locked toolchain and compliance gates
 
@@ -204,7 +245,9 @@ every FFmpeg dependency, atracdenc, atracdenc-aal, libsndfile, and the NetMD hel
 immutable commit or checksum-verified archive. The full distribution profile is
 GPL-3.0-or-later FFmpeg with `--enable-gpl`, `--enable-version3`,
 `--enable-libx264`, `--enable-libx265`, and `--enable-libxvid`, without
-`--enable-nonfree`.
+`--enable-nonfree`. The `windows-x86_64` platform carries an `ffmpeg_override`
+and platform-specific `ffmpeg_dependencies` recording the Deckard MSVC shared
+build without changing the macOS/Linux FFmpeg configuration.
 
 `scripts/build.sh` runs these gates before the strict test suite:
 

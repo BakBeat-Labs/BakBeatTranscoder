@@ -75,8 +75,8 @@ fi
 body+="
 
 Each archive contains \`bbt\`, \`ffmpeg\`, \`ffprobe\`, \`atracdenc\`, \`atracdenc-aal\`"
-[[ "$has_windows" -eq 1 ]] && body+=" (Windows also includes the NetMD driver helper)"
-body+=". Extract and place all binaries in the same directory. See the README for usage."
+[[ "$has_windows" -eq 1 ]] && body+=" (Windows also includes the FFmpeg DLLs, MSVC runtime DLLs, and the NetMD driver helper)"
+body+=". Extract and place all binaries and libraries in the same directory. See the README for usage."
 
 if [[ "$has_asc" -eq 1 ]]; then
   body+="

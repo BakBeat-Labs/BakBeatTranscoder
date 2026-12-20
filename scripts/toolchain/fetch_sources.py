@@ -84,15 +84,41 @@ def add_tree(name: str, source_dir: Path, bundle: tarfile.TarFile, prefix: str) 
         bundle.add(path, arcname=f"{prefix}/{name}/{path.relative_to(source_dir)}")
 
 
+def resolve_ffmpeg(manifest: dict, platform_name: str) -> dict:
+    ffmpeg = dict(manifest.get("ffmpeg", {}))
+    platform = manifest.get("platforms", {}).get(platform_name, {})
+    override = platform.get("ffmpeg_override")
+    if isinstance(override, dict):
+        ffmpeg.update(override)
+    return ffmpeg
+
+
+def resolve_ffmpeg_dependencies(manifest: dict, platform_name: str) -> list[dict]:
+    platform = manifest.get("platforms", {}).get(platform_name, {})
+    deps = platform.get("ffmpeg_dependencies")
+    if isinstance(deps, list):
+        return deps
+    return manifest.get("ffmpeg_dependencies", [])
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--manifest", default="toolchain/toolchain.lock.json")
     parser.add_argument("--platform", required=True)
     parser.add_argument("--output", default="dist")
+    parser.add_argument("--ffmpeg-dist", help="staged FFmpeg distribution with licenses/BUILD_INFO")
+    parser.add_argument(
+        "--extra-license-dir",
+        action="append",
+        default=[],
+        help="additional license directory tree to include (repeatable)",
+    )
     args = parser.parse_args()
 
     manifest = json.loads(Path(args.manifest).read_text())
     platform = manifest["platforms"][args.platform]
+    ffmpeg = resolve_ffmpeg(manifest, args.platform)
+    ffmpeg_dependencies = resolve_ffmpeg_dependencies(manifest, args.platform)
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="bbt-source-"))
@@ -100,8 +126,8 @@ def main() -> int:
     sources.mkdir()
 
     try:
-        entries: list[dict] = [manifest["ffmpeg"]]
-        entries.extend(manifest["ffmpeg_dependencies"])
+        entries: list[dict] = [ffmpeg]
+        entries.extend(ffmpeg_dependencies)
         entries.extend(manifest.get("tools", {}).values())
         if platform.get("fork"):
             entries.append(
@@ -154,15 +180,53 @@ def main() -> int:
             if not patch_path.is_file():
                 raise SystemExit(f"missing recorded patch: {patch}")
             shutil.copy2(patch_path, sources / patch_path.name)
-        for script in ["scripts/toolchain/verify_toolchain.py", "scripts/toolchain/fetch_sources.py",
-                       "scripts/toolchain/generate_compliance.py", "scripts/toolchain/build_aal.py",
-                       "scripts/toolchain/build_ffmpeg.sh", "scripts/toolchain/build_atracdenc.sh",
-                       "scripts/toolchain/build_bbt.sh"]:
+        for script in [
+            "scripts/build.sh",
+            "scripts/toolchain/verify_toolchain.py",
+            "scripts/toolchain/fetch_sources.py",
+            "scripts/toolchain/generate_compliance.py",
+            "scripts/toolchain/build_aal.py",
+            "scripts/toolchain/build_ffmpeg.sh",
+            "scripts/toolchain/build_atracdenc.sh",
+            "scripts/toolchain/build_bbt.sh",
+            "scripts/toolchain/build-netmd-driver.ps1",
+            "scripts/validate-distribution.ps1",
+            "scripts/validate-distribution.sh",
+            "tools/netmd-driver-installer/bakbeat-netmd-driver.c",
+        ]:
             path = Path(script)
             if path.is_file():
                 shutil.copy2(path, sources / path.name)
         for license_path in sorted(Path("licenses").glob("*.txt")):
             shutil.copy2(license_path, sources / license_path.name)
+
+        if args.ffmpeg_dist:
+            ffmpeg_dist = Path(args.ffmpeg_dist)
+            if ffmpeg_dist.is_dir():
+                has_ffmpeg_dist_files = (ffmpeg_dist / "licenses").is_dir() or any(
+                    (ffmpeg_dist / name).is_file()
+                    for name in ("THIRD-PARTY-LICENSES", "BUILD_INFO.txt", "LICENSE.txt")
+                ) or any(ffmpeg_dist.glob("COPYING.*"))
+                if has_ffmpeg_dist_files:
+                    ffmpeg_stage = sources / "ffmpeg-distribution"
+                    ffmpeg_stage.mkdir(parents=True, exist_ok=True)
+                    if (ffmpeg_dist / "licenses").is_dir():
+                        shutil.copytree(ffmpeg_dist / "licenses", ffmpeg_stage / "licenses")
+                    for name in ("THIRD-PARTY-LICENSES", "BUILD_INFO.txt", "LICENSE.txt"):
+                        source = ffmpeg_dist / name
+                        if source.is_file():
+                            shutil.copy2(source, ffmpeg_stage / name)
+                    for source in sorted(ffmpeg_dist.glob("COPYING.*")):
+                        if source.is_file():
+                            shutil.copy2(source, ffmpeg_stage / source.name)
+
+        for index, extra in enumerate(args.extra_license_dir):
+            extra_dir = Path(extra)
+            if extra_dir.is_dir():
+                destination = sources / "distribution-licenses" / (extra_dir.name or f"extra-{index}")
+                if destination.exists():
+                    shutil.rmtree(destination)
+                shutil.copytree(extra_dir, destination)
 
         try:
             run(["git", "archive", "--format=tar.gz", "-o", str(sources / "bbt-source.tar.gz"), "HEAD"])
@@ -185,8 +249,39 @@ def main() -> int:
             "libsndfile (LGPL-2.1-or-later). Full license texts are included.",
             "atracdenc-aal is LGPL-2.1-or-later: the AtracDEnc-AAL release source zip",
             "is included unmodified; build it with build_aal.py (CMake, C++17).",
-            "",
         ]
+        if platform.get("ffmpeg_override"):
+            instructions.extend(
+                [
+                    "",
+                    "FFmpeg for this platform is built from the Deckard fork recorded in",
+                    "SOURCE-MANIFEST.json:",
+                    f"  {ffmpeg['source']} ({ffmpeg.get('ref', '')}) at {ffmpeg.get('revision', '')}",
+                    f"  upstream: {ffmpeg.get('upstream_source', '')} at {ffmpeg.get('upstream_revision', '')}",
+                    "The fork source tree includes the build scripts:",
+                    "  " + ", ".join(ffmpeg.get("build_scripts", [])),
+                    "The Windows build uses the MSVC shared-library layout; the FFmpeg DLLs",
+                    "and required MSVC runtime DLLs are bundled beside the executables.",
+                ]
+            )
+        if platform.get("msvc_runtime"):
+            instructions.extend(
+                [
+                    "",
+                    "The bundled Microsoft Visual C++ runtime DLLs are redistributed under",
+                    "Microsoft's Visual Studio redistribution terms. The applicable license",
+                    "text is included in distribution-licenses/ when present.",
+                ]
+            )
+        instructions.extend(
+            [
+                "",
+                "The Windows NetMD driver helper is built from libwdi at the pinned revision",
+                "with tools/netmd-driver-installer/bakbeat-netmd-driver.c and",
+                "scripts/toolchain/build-netmd-driver.ps1.",
+                "",
+            ]
+        )
         (sources / "README-SOURCE.txt").write_text("\n".join(instructions))
 
         archive = output / f"bbt-toolchain-{manifest['profile']}-{args.platform}-SOURCE.tar.gz"

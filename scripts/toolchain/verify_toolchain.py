@@ -8,6 +8,7 @@ This is a release gate, not an informational report. It fails closed on:
   - incorrect license output
   - missing encoders/decoders
   - dynamic Libav/x264/x265/Xvid linkage
+  - missing or unresolved Windows shared-library/runtime dependencies
   - a binary hash or version that does not match the recorded artifact
 """
 
@@ -19,7 +20,9 @@ import json
 import os
 import platform
 import re
+import shlex
 import shutil
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -27,6 +30,18 @@ from pathlib import Path
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 MUTABLE_REFS = {"latest", "main", "master", "stable", "trunk", "default"}
+FFMPEG_DLL_RE = re.compile(
+    r"^(avcodec|avformat|avutil|avfilter|swscale|swresample)-\d+\.dll$",
+    re.IGNORECASE,
+)
+EXTERNAL_CODEC_RE = re.compile(
+    r"(x264|x265|xvid|lame|opus|vpx|aom|vorbis|ogg|dav1d|zlib|mp3lame|sndfile)",
+    re.IGNORECASE,
+)
+MSVC_RUNTIME_RE = re.compile(
+    r"^(vcruntime140(_\d+)?|msvcp140(_\d+)?|concrt140|vccorlib140|vcomp140|vcamp140)\.dll$",
+    re.IGNORECASE,
+)
 
 
 def fail(message: str) -> None:
@@ -47,6 +62,32 @@ def sha256(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def resolve_ffmpeg(manifest: dict, platform_name: str | None = None) -> dict:
+    """Return the effective FFmpeg configuration for a platform.
+
+    The top-level ``ffmpeg`` section remains the shared baseline (and the
+    complete configuration for platforms without an override). A platform may
+    provide ``ffmpeg_override`` to record a platform-specific build, such as the
+    Windows MSVC shared-library Deckard build, without changing macOS/Linux.
+    """
+    ffmpeg = dict(manifest.get("ffmpeg", {}))
+    if platform_name:
+        platform = manifest.get("platforms", {}).get(platform_name, {})
+        override = platform.get("ffmpeg_override")
+        if isinstance(override, dict):
+            ffmpeg.update(override)
+    return ffmpeg
+
+
+def resolve_ffmpeg_dependencies(manifest: dict, platform_name: str | None = None) -> list[dict]:
+    if platform_name:
+        platform = manifest.get("platforms", {}).get(platform_name, {})
+        deps = platform.get("ffmpeg_dependencies")
+        if isinstance(deps, list):
+            return deps
+    return manifest.get("ffmpeg_dependencies", [])
 
 
 def load_manifest(path: Path) -> dict:
@@ -78,6 +119,82 @@ def validate_source_entry(kind: str, name: str, entry: dict) -> None:
         fail(f"{kind} {name}: mutable ref {ref!r} is not pinned")
 
 
+def validate_dependency_list(kind: str, deps: object) -> None:
+    if not isinstance(deps, list) or not deps:
+        fail(f"manifest has no {kind}")
+    seen = set()
+    for dep in deps:
+        name = dep.get("name")
+        if not name or name in seen:
+            fail(f"duplicate or missing dependency name: {name!r}")
+        seen.add(name)
+        validate_source_entry(kind, name, dep)
+        if not dep.get("license"):
+            fail(f"{kind} {name}: license is missing")
+
+
+def validate_platform_override(platform_name: str, platform: dict) -> None:
+    override = platform.get("ffmpeg_override")
+    if override is not None:
+        if not isinstance(override, dict):
+            fail(f"platform {platform_name}: ffmpeg_override must be an object")
+        validate_source_entry("ffmpeg", f"{platform_name}.ffmpeg_override", override)
+        if not override.get("license"):
+            fail(f"platform {platform_name}: ffmpeg_override license is missing")
+        if "upstream_revision" in override and not HEX40.match(str(override["upstream_revision"])):
+            fail(f"platform {platform_name}: upstream_revision is not a 40-character commit")
+        if "configure" in override and not isinstance(override["configure"], list):
+            fail(f"platform {platform_name}: ffmpeg_override configure must be a list")
+        for key in ("required_configure", "forbidden_configure"):
+            value = override.get(key, [])
+            if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+                fail(f"platform {platform_name}: {key} must be a list of strings")
+        linkage = override.get("linkage")
+        if linkage is not None and linkage not in {"static", "shared"}:
+            fail(f"platform {platform_name}: unsupported ffmpeg linkage {linkage!r}")
+        if linkage == "shared":
+            shared = override.get("shared_libraries")
+            if not isinstance(shared, list) or not shared:
+                fail(f"platform {platform_name}: shared linkage requires shared_libraries")
+            for name in shared:
+                if not isinstance(name, str) or not name.lower().endswith(".dll"):
+                    fail(f"platform {platform_name}: invalid shared library name {name!r}")
+        runtime = override.get("runtime_dependencies", [])
+        if not isinstance(runtime, list) or not all(
+            isinstance(name, str) and name.lower().endswith(".dll") for name in runtime
+        ):
+            fail(f"platform {platform_name}: runtime_dependencies must list DLL names")
+        compiler_version = override.get("compiler_version")
+        if compiler_version is not None and not isinstance(compiler_version, str):
+            fail(f"platform {platform_name}: compiler_version must be a string")
+
+    if "ffmpeg_dependencies" in platform:
+        validate_dependency_list("ffmpeg_dependencies", platform["ffmpeg_dependencies"])
+
+    msvc = platform.get("msvc_runtime")
+    if msvc is not None:
+        if not isinstance(msvc, dict):
+            fail(f"platform {platform_name}: msvc_runtime must be an object")
+        libraries = msvc.get("libraries")
+        if not isinstance(libraries, list) or not libraries:
+            fail(f"platform {platform_name}: msvc_runtime.libraries is empty")
+        for name in libraries:
+            if not isinstance(name, str) or not name.lower().endswith(".dll"):
+                fail(f"platform {platform_name}: invalid MSVC runtime library {name!r}")
+        if not msvc.get("license"):
+            fail(f"platform {platform_name}: msvc_runtime license is missing")
+
+    fork = platform.get("fork")
+    if fork is not None:
+        if not isinstance(fork, dict):
+            fail(f"platform {platform_name}: fork must be an object")
+        source = fork.get("source")
+        if not isinstance(source, str) or not source.startswith(("https://", "http://")):
+            fail(f"platform {platform_name}: fork source URL is missing")
+        if not HEX40.match(str(fork.get("commit", ""))):
+            fail(f"platform {platform_name}: fork commit is not an immutable 40-character commit")
+
+
 def validate_manifest(manifest: dict) -> dict:
     ffmpeg = manifest.get("ffmpeg")
     if not isinstance(ffmpeg, dict):
@@ -92,18 +209,7 @@ def validate_manifest(manifest: dict) -> dict:
     if not ffmpeg.get("required_decoders"):
         fail("ffmpeg required_decoders is empty")
 
-    deps = manifest.get("ffmpeg_dependencies")
-    if not isinstance(deps, list) or not deps:
-        fail("manifest has no ffmpeg_dependencies")
-    seen = set()
-    for dep in deps:
-        name = dep.get("name")
-        if not name or name in seen:
-            fail(f"duplicate or missing dependency name: {name!r}")
-        seen.add(name)
-        validate_source_entry("dependency", name, dep)
-        if not dep.get("license"):
-            fail(f"dependency {name}: license is missing")
+    validate_dependency_list("ffmpeg_dependencies", manifest.get("ffmpeg_dependencies"))
 
     tools = manifest.get("tools", {})
     for name, entry in tools.items():
@@ -125,6 +231,12 @@ def validate_manifest(manifest: dict) -> dict:
         else:
             if not entry.get("ffmpeg"):
                 fail(f"platform {name}: source build does not name an ffmpeg component")
+        validate_platform_override(name, entry)
+        effective = resolve_ffmpeg(manifest, name)
+        if not effective.get("required_encoders"):
+            fail(f"platform {name}: effective ffmpeg required_encoders is empty")
+        if not effective.get("required_decoders"):
+            fail(f"platform {name}: effective ffmpeg required_decoders is empty")
     return manifest
 
 
@@ -146,6 +258,20 @@ def parse_encoder_decoder_names(output: str) -> set[str]:
 def parse_configuration(version_output: str) -> str:
     match = re.search(r"configuration:\s*(.*)", version_output)
     return match.group(1) if match else ""
+
+
+def check_configure_flags(config: str, ffmpeg: dict, label: str) -> None:
+    try:
+        tokens = set(shlex.split(config))
+    except ValueError as exc:
+        fail(f"{label}: cannot parse configuration line: {exc}")
+    required_config = ffmpeg.get("required_configure", ffmpeg.get("configure", []))
+    for flag in required_config:
+        if flag not in tokens:
+            fail(f"{label} is missing required configure flag: {flag}")
+    for flag in ffmpeg.get("forbidden_configure", []):
+        if flag in tokens:
+            fail(f"{label} contains forbidden configure flag: {flag}")
 
 
 def check_license(expected: str, license_output: str, label: str) -> None:
@@ -170,7 +296,142 @@ def check_license(expected: str, license_output: str, label: str) -> None:
         fail(f"{label}: expected LGPL-2.1-or-later, found {actual}")
 
 
-def check_linkage(path: Path, label: str) -> None:
+def pe_info(path: Path) -> tuple[int, list[str]]:
+    """Return (COFF machine, imported DLL names) for a PE image."""
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        fail(f"{path}: cannot read PE image: {exc}")
+    if len(data) < 0x40 or data[:2] != b"MZ":
+        fail(f"{path}: not a PE image (missing MZ header)")
+    pe_offset = struct.unpack_from("<I", data, 0x3C)[0]
+    if pe_offset + 24 > len(data) or data[pe_offset : pe_offset + 4] != b"PE\0\0":
+        fail(f"{path}: not a PE image (missing PE signature)")
+    coff = pe_offset + 4
+    machine, number_of_sections, _, _, _, optional_size, _ = struct.unpack_from(
+        "<HHIIIHH", data, coff
+    )
+    optional = coff + 20
+    if optional + optional_size > len(data) or optional_size < 2:
+        fail(f"{path}: truncated PE optional header")
+    magic = struct.unpack_from("<H", data, optional)[0]
+    if magic == 0x20B:  # PE32+
+        data_dir_count = struct.unpack_from("<I", data, optional + 108)[0]
+        data_dir_off = optional + 112
+    elif magic == 0x10B:  # PE32
+        data_dir_count = struct.unpack_from("<I", data, optional + 92)[0]
+        data_dir_off = optional + 96
+    else:
+        fail(f"{path}: unsupported PE optional header magic 0x{magic:04x}")
+
+    section_off = optional + optional_size
+    sections: list[tuple[int, int, int, int]] = []
+    for index in range(number_of_sections):
+        offset = section_off + index * 40
+        if offset + 40 > len(data):
+            fail(f"{path}: truncated PE section table")
+        virtual_size, virtual_address, raw_size, raw_pointer = struct.unpack_from(
+            "<IIII", data, offset + 8
+        )
+        sections.append((virtual_address, virtual_size, raw_pointer, raw_size))
+
+    def rva_to_offset(rva: int) -> int | None:
+        for virtual_address, virtual_size, raw_pointer, raw_size in sections:
+            span = max(virtual_size, raw_size)
+            if virtual_address <= rva < virtual_address + span:
+                delta = rva - virtual_address
+                if delta < raw_size:
+                    return raw_pointer + delta
+        return None
+
+    imports: list[str] = []
+    if data_dir_count > 1 and data_dir_off + 16 <= len(data):
+        import_rva, _ = struct.unpack_from("<II", data, data_dir_off + 8)
+        if import_rva:
+            descriptor = rva_to_offset(import_rva)
+            if descriptor is None:
+                fail(f"{path}: import directory RVA 0x{import_rva:x} is not mapped")
+            for _ in range(4096):
+                if descriptor + 20 > len(data):
+                    fail(f"{path}: truncated import descriptor")
+                first_thunk, timestamp, forwarder, name_rva, _ = struct.unpack_from(
+                    "<IIIII", data, descriptor
+                )
+                if not (first_thunk or timestamp or forwarder or name_rva):
+                    break
+                if name_rva == 0:
+                    fail(f"{path}: import descriptor has no DLL name")
+                name_offset = rva_to_offset(name_rva)
+                if name_offset is None:
+                    fail(f"{path}: import DLL name RVA 0x{name_rva:x} is not mapped")
+                end = data.find(b"\0", name_offset)
+                if end < 0:
+                    fail(f"{path}: unterminated import DLL name")
+                imports.append(data[name_offset:end].decode("ascii", errors="replace"))
+                descriptor += 20
+            else:
+                fail(f"{path}: import descriptor table is not terminated")
+    return machine, imports
+
+
+def is_system_dll(name: str) -> bool:
+    lower = name.lower()
+    if lower.startswith(("api-ms-win-", "ext-ms-win-")):
+        return True
+    system_root = os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows"
+    return (Path(system_root) / "System32" / name).is_file()
+
+
+def check_windows_imports(
+    path: Path,
+    label: str,
+    role: str,
+    dist_dir: Path,
+    expected_ffmpeg_dlls: list[str] | set[str],
+    runtime_libraries: list[str] | set[str],
+    *,
+    allow_x86: bool = False,
+) -> list[str]:
+    machine, imports = pe_info(path)
+    if machine != 0x8664 and not (allow_x86 and machine == 0x14C):
+        fail(f"{label}: unexpected PE machine 0x{machine:04x}")
+    expected_ffmpeg_lower = {name.lower() for name in expected_ffmpeg_dlls}
+    runtime_lower = {name.lower() for name in runtime_libraries}
+    for name in imports:
+        lower = name.lower()
+        if FFMPEG_DLL_RE.match(name):
+            if role not in {"ffmpeg", "ffprobe", "ffmpeg-dll"}:
+                fail(f"{label}: forbidden dynamic FFmpeg dependency: {name}")
+            if lower not in expected_ffmpeg_lower:
+                fail(f"{label}: unexpected FFmpeg DLL dependency: {name}")
+            if not (dist_dir / name).is_file():
+                fail(f"{label}: missing bundled FFmpeg DLL: {name}")
+            continue
+        if MSVC_RUNTIME_RE.match(name):
+            if lower not in runtime_lower:
+                fail(f"{label}: unexpected MSVC runtime dependency: {name}")
+            if not (dist_dir / name).is_file():
+                fail(f"{label}: missing bundled MSVC runtime DLL: {name}")
+            continue
+        if EXTERNAL_CODEC_RE.search(name):
+            fail(f"{label}: forbidden external codec dependency: {name}")
+        if (dist_dir / name).is_file():
+            continue
+        if is_system_dll(name):
+            continue
+        fail(f"{label}: unresolved runtime dependency: {name}")
+    return imports
+
+
+def check_linkage(
+    path: Path,
+    label: str,
+    *,
+    role: str = "tool",
+    dist_dir: Path | None = None,
+    platform_name: str | None = None,
+    manifest: dict | None = None,
+) -> list[str]:
     system = platform.system()
     if system == "Darwin":
         result = run(["otool", "-L", str(path)])
@@ -196,6 +457,28 @@ def check_linkage(path: Path, label: str) -> None:
                 if forbidden.search(line):
                     fail(f"{label}: forbidden dynamic dependency: {line.strip()}")
     elif system == "Windows":
+        if manifest is not None and platform_name is not None and dist_dir is not None:
+            ffmpeg = resolve_ffmpeg(manifest, platform_name)
+            expected = (
+                ffmpeg.get("shared_libraries", [])
+                if ffmpeg.get("linkage") == "shared"
+                else []
+            )
+            runtime = (
+                manifest.get("platforms", {})
+                .get(platform_name, {})
+                .get("msvc_runtime", {})
+                .get("libraries", [])
+            )
+            return check_windows_imports(
+                path,
+                label,
+                role,
+                dist_dir,
+                expected,
+                runtime,
+                allow_x86=label.lower() == "bakbeat-netmd-driver.exe",
+            )
         objdump = shutil.which("objdump") or shutil.which("llvm-objdump")
         if objdump is None:
             fail(f"{label}: no objdump available to inspect PE imports")
@@ -207,9 +490,10 @@ def check_linkage(path: Path, label: str) -> None:
         for line in result.stdout.splitlines():
             if "DLL Name" in line and forbidden.search(line):
                 fail(f"{label}: forbidden dynamic dependency: {line.strip()}")
+    return []
 
 
-def inspect_ffmpeg(path: Path, manifest: dict) -> dict:
+def inspect_ffmpeg(path: Path, manifest: dict, platform_name: str | None, dist_dir: Path) -> dict:
     if not path.is_file():
         fail(f"ffmpeg binary not found: {path}")
     version = run([str(path), "-hide_banner", "-version"])
@@ -219,17 +503,14 @@ def inspect_ffmpeg(path: Path, manifest: dict) -> dict:
     if not config:
         fail("ffmpeg did not report a configuration line")
 
-    ffmpeg = manifest["ffmpeg"]
+    ffmpeg = resolve_ffmpeg(manifest, platform_name)
     expected_version = f"ffmpeg version {ffmpeg['version']} "
     if not version.stdout.startswith(expected_version):
         fail(f"ffmpeg is not the pinned build: expected {expected_version.strip()!r}")
-    required_config = ffmpeg.get("required_configure", ffmpeg.get("configure", []))
-    for flag in required_config:
-        if flag.startswith("--enable-") and flag not in config.split():
-            fail(f"ffmpeg is missing required configure flag: {flag}")
-    for flag in ffmpeg.get("forbidden_configure", []):
-        if flag in config.split():
-            fail(f"ffmpeg contains forbidden configure flag: {flag}")
+    compiler_version = ffmpeg.get("compiler_version")
+    if compiler_version and compiler_version not in version.stdout:
+        fail(f"ffmpeg was not built with the recorded compiler version {compiler_version!r}")
+    check_configure_flags(config, ffmpeg, "ffmpeg")
 
     license_result = run([str(path), "-hide_banner", "-L"])
     if license_result.returncode != 0:
@@ -252,7 +533,21 @@ def inspect_ffmpeg(path: Path, manifest: dict) -> dict:
     if missing_decoders:
         fail("ffmpeg is missing required decoders: " + ", ".join(missing_decoders))
 
-    check_linkage(path, "ffmpeg")
+    imports = check_linkage(
+        path,
+        "ffmpeg",
+        role="ffmpeg",
+        dist_dir=dist_dir,
+        platform_name=platform_name,
+        manifest=manifest,
+    )
+    if platform_name == "windows-x86_64" and ffmpeg.get("linkage") == "shared":
+        imported_ffmpeg = {name.lower() for name in imports if FFMPEG_DLL_RE.match(name)}
+        if not imported_ffmpeg:
+            fail("ffmpeg: shared build does not import any FFmpeg DLL")
+        for core in ("avcodec", "avformat", "avutil"):
+            if not any(name.startswith(core + "-") for name in imported_ffmpeg):
+                fail(f"ffmpeg: shared build does not import the {core} DLL")
     return {
         "path": str(path),
         "sha256": sha256(path),
@@ -261,20 +556,83 @@ def inspect_ffmpeg(path: Path, manifest: dict) -> dict:
         "license": expected,
         "encoders": len(encoders),
         "decoders": len(decoders),
+        "linkage": ffmpeg.get("linkage", "static"),
+        "imports": imports,
     }
 
 
-def inspect_tool(path: Path, name: str) -> dict:
+def inspect_ffprobe(path: Path, manifest: dict, platform_name: str | None, dist_dir: Path) -> dict:
+    if not path.is_file():
+        fail(f"ffprobe binary not found: {path}")
+    version = run([str(path), "-hide_banner", "-version"])
+    if version.returncode != 0:
+        fail(f"ffprobe -version failed: {version.stderr.strip()}")
+    ffmpeg = resolve_ffmpeg(manifest, platform_name)
+    expected_version = f"ffprobe version {ffmpeg['version']} "
+    if not version.stdout.startswith(expected_version):
+        fail(f"ffprobe is not the pinned build: expected {expected_version.strip()!r}")
+    config = parse_configuration(version.stdout)
+    if config:
+        check_configure_flags(config, ffmpeg, "ffprobe")
+    imports = check_linkage(
+        path,
+        "ffprobe",
+        role="ffprobe",
+        dist_dir=dist_dir,
+        platform_name=platform_name,
+        manifest=manifest,
+    )
+    if platform_name == "windows-x86_64" and ffmpeg.get("linkage") == "shared":
+        imported_ffmpeg = {name.lower() for name in imports if FFMPEG_DLL_RE.match(name)}
+        if not imported_ffmpeg:
+            fail("ffprobe: shared build does not import any FFmpeg DLL")
+        for core in ("avcodec", "avformat", "avutil"):
+            if not any(name.startswith(core + "-") for name in imported_ffmpeg):
+                fail(f"ffprobe: shared build does not import the {core} DLL")
+    return {
+        "path": str(path),
+        "sha256": sha256(path),
+        "version": version.stdout.splitlines()[0].strip() if version.stdout else "",
+        "configuration": config,
+        "imports": imports,
+    }
+
+
+def inspect_tool(
+    path: Path,
+    name: str,
+    manifest: dict,
+    platform_name: str | None,
+    dist_dir: Path,
+) -> dict:
     if not path.is_file():
         fail(f"{name} binary not found: {path}")
     result = run([str(path), "-h"])
     if result.returncode != 0:
         fail(f"{name} -h failed with exit {result.returncode}")
-    check_linkage(path, name)
-    return {"path": str(path), "sha256": sha256(path), "help_exit": result.returncode}
+    imports = check_linkage(
+        path,
+        name,
+        role="tool",
+        dist_dir=dist_dir,
+        platform_name=platform_name,
+        manifest=manifest,
+    )
+    return {
+        "path": str(path),
+        "sha256": sha256(path),
+        "help_exit": result.returncode,
+        "imports": imports,
+    }
 
 
-def inspect_aal(path: Path, entry: dict) -> dict:
+def inspect_aal(
+    path: Path,
+    entry: dict,
+    manifest: dict,
+    platform_name: str | None,
+    dist_dir: Path,
+) -> dict:
     """AtracDEnc-AAL must be the locked version and offer all ten profiles."""
     if not path.is_file():
         fail(f"atracdenc-aal binary not found: {path}")
@@ -287,8 +645,130 @@ def inspect_aal(path: Path, entry: dict) -> dict:
     required = {"aal3-132"} | {f"aalp-{rate}" for rate in (48, 64, 96, 128, 160, 192, 256, 320, 352)}
     if listing.returncode != 0 or profiles != required:
         fail("atracdenc-aal does not report exactly the ten AAL profiles")
-    check_linkage(path, "atracdenc-aal")
-    return {"path": str(path), "sha256": sha256(path), "version": expected, "profiles": sorted(profiles)}
+    imports = check_linkage(
+        path,
+        "atracdenc-aal",
+        role="tool",
+        dist_dir=dist_dir,
+        platform_name=platform_name,
+        manifest=manifest,
+    )
+    return {
+        "path": str(path),
+        "sha256": sha256(path),
+        "version": expected,
+        "profiles": sorted(profiles),
+        "imports": imports,
+    }
+
+
+def inspect_bbt(
+    path: Path,
+    manifest: dict,
+    platform_name: str | None,
+    dist_dir: Path,
+) -> dict:
+    if not path.is_file():
+        fail(f"bbt binary not found: {path}")
+    version = run([str(path), "--version"])
+    if version.returncode != 0:
+        fail(f"bbt --version failed: {version.stderr.strip()}")
+    imports = check_linkage(
+        path,
+        "bbt",
+        role="tool",
+        dist_dir=dist_dir,
+        platform_name=platform_name,
+        manifest=manifest,
+    )
+    return {
+        "path": str(path),
+        "sha256": sha256(path),
+        "version": version.stdout.strip(),
+        "imports": imports,
+    }
+
+
+def verify_windows_runtime_layout(dist_dir: Path, manifest: dict, platform_name: str) -> dict:
+    """Verify the Windows shared FFmpeg DLL and MSVC runtime layout.
+
+    Every PE image in the distribution root is inspected. FFmpeg DLL imports are
+    allowed only for ffmpeg.exe/ffprobe.exe and the FFmpeg DLLs themselves; the
+    tools must not import Libav. Every imported FFmpeg DLL and MSVC runtime DLL
+    must be bundled beside the executables. Other imports must be Windows system
+    DLLs (including UCRT API sets).
+    """
+    ffmpeg = resolve_ffmpeg(manifest, platform_name)
+    platform_record = manifest["platforms"][platform_name]
+    expected_ffmpeg = [str(name) for name in ffmpeg.get("shared_libraries", [])]
+    runtime_libraries = [
+        str(name) for name in platform_record.get("msvc_runtime", {}).get("libraries", [])
+    ]
+    if not expected_ffmpeg:
+        fail("windows-x86_64: no shared FFmpeg libraries recorded")
+    if not runtime_libraries:
+        fail("windows-x86_64: no MSVC runtime libraries recorded")
+
+    for name in expected_ffmpeg + runtime_libraries:
+        if not (dist_dir / name).is_file():
+            fail(f"windows-x86_64: missing bundled runtime file: {name}")
+
+    actual_ffmpeg = {
+        path.name.lower()
+        for path in dist_dir.glob("*.dll")
+        if FFMPEG_DLL_RE.match(path.name)
+    }
+    expected_ffmpeg_lower = {name.lower() for name in expected_ffmpeg}
+    if actual_ffmpeg != expected_ffmpeg_lower:
+        fail(
+            "windows-x86_64: FFmpeg DLL set mismatch: "
+            f"expected {sorted(expected_ffmpeg_lower)}, found {sorted(actual_ffmpeg)}"
+        )
+
+    actual_runtime = {
+        path.name.lower()
+        for path in dist_dir.glob("*.dll")
+        if MSVC_RUNTIME_RE.match(path.name)
+    }
+    expected_runtime_lower = {name.lower() for name in runtime_libraries}
+    if actual_runtime != expected_runtime_lower:
+        fail(
+            "windows-x86_64: MSVC runtime DLL set mismatch: "
+            f"expected {sorted(expected_runtime_lower)}, found {sorted(actual_runtime)}"
+        )
+
+    pe_files: dict[str, list[str]] = {}
+    for path in sorted(dist_dir.iterdir()):
+        if not path.is_file() or path.suffix.lower() not in {".exe", ".dll"}:
+            continue
+        lower = path.name.lower()
+        if lower in {"ffmpeg.exe", "ffprobe.exe"}:
+            role = lower.removesuffix(".exe")
+        elif FFMPEG_DLL_RE.match(path.name):
+            role = "ffmpeg-dll"
+        else:
+            role = "tool"
+        imports = check_windows_imports(
+            path,
+            path.name,
+            role,
+            dist_dir,
+            expected_ffmpeg,
+            runtime_libraries,
+            allow_x86=lower == "bakbeat-netmd-driver.exe",
+        )
+        if lower in {"ffmpeg.exe", "ffprobe.exe"}:
+            imported_ffmpeg = {name.lower() for name in imports if FFMPEG_DLL_RE.match(name)}
+            for core in ("avcodec", "avformat", "avutil"):
+                if not any(name.startswith(core + "-") for name in imported_ffmpeg):
+                    fail(f"{path.name}: shared build does not import the {core} DLL")
+        pe_files[path.name] = imports
+
+    return {
+        "shared_libraries": expected_ffmpeg,
+        "runtime_libraries": runtime_libraries,
+        "pe_files": pe_files,
+    }
 
 
 def main() -> int:
@@ -300,6 +780,7 @@ def main() -> int:
     parser.add_argument("--atracdenc")
     parser.add_argument("--atracdenc-aal")
     parser.add_argument("--bbt")
+    parser.add_argument("--dist-dir")
     parser.add_argument("--json-out")
     parser.add_argument("--manifest-only", action="store_true")
     args = parser.parse_args()
@@ -318,22 +799,34 @@ def main() -> int:
             fail(f"unknown platform: {args.platform}")
         platform_record = manifest["platforms"][args.platform]
         report["platform_record"] = platform_record
+        report["effective_ffmpeg"] = resolve_ffmpeg(manifest, args.platform)
 
     if not args.manifest_only:
         if not args.ffmpeg:
             fail("--ffmpeg is required unless --manifest-only is used")
-        report["ffmpeg"] = inspect_ffmpeg(Path(args.ffmpeg), manifest)
+        dist_dir = Path(args.dist_dir) if args.dist_dir else Path(args.ffmpeg).parent
+        report["ffmpeg"] = inspect_ffmpeg(Path(args.ffmpeg), manifest, args.platform, dist_dir)
         if args.ffprobe:
-            report["ffprobe"] = {"path": args.ffprobe, "sha256": sha256(Path(args.ffprobe))}
+            report["ffprobe"] = inspect_ffprobe(
+                Path(args.ffprobe), manifest, args.platform, dist_dir
+            )
         if args.atracdenc:
-            report["atracdenc"] = inspect_tool(Path(args.atracdenc), "atracdenc")
+            report["atracdenc"] = inspect_tool(
+                Path(args.atracdenc), "atracdenc", manifest, args.platform, dist_dir
+            )
         aal_entry = manifest.get("tools", {}).get("atracdenc-aal")
         if aal_entry:
             if not args.atracdenc_aal:
                 fail("--atracdenc-aal is required by the locked toolchain")
-            report["atracdenc_aal"] = inspect_aal(Path(args.atracdenc_aal), aal_entry)
+            report["atracdenc_aal"] = inspect_aal(
+                Path(args.atracdenc_aal), aal_entry, manifest, args.platform, dist_dir
+            )
         if args.bbt:
-            report["bbt"] = {"path": args.bbt, "sha256": sha256(Path(args.bbt))}
+            report["bbt"] = inspect_bbt(Path(args.bbt), manifest, args.platform, dist_dir)
+        if platform.system() == "Windows" and args.platform == "windows-x86_64":
+            report["windows_runtime_layout"] = verify_windows_runtime_layout(
+                dist_dir, manifest, args.platform
+            )
         expected = (platform_record or {}).get("binaries", {})
         supplied = {
             "ffmpeg": args.ffmpeg,

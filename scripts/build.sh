@@ -23,9 +23,16 @@
 #
 # Each unit builds into its own cache directory (ffmpeg-dist/, atracdenc-dist/,
 # aal-dist/, bbt-dist/, netmd-dist/) and is skipped when the cached build still
-# matches the locked toolchain inputs. FFmpeg first tries to download the
-# published pinned binaries (toolchain release assets); it only compiles from
-# source when they are not published for the current pin.
+# matches the locked toolchain inputs.
+#
+# On macOS/Linux, FFmpeg first tries to download the published pinned binaries
+# (toolchain release assets); it only compiles from source when they are not
+# published for the current pin.
+#
+# On Windows, FFmpeg is reused from the Deckard MSVC build output (shared DLL
+# layout) without rebuilding FFmpeg. Set BBT_DECKARD_FFMPEG_OUT to override the
+# default sibling location ../deckard-ffmpeg/build-win64/out. The assembled
+# distribution bundles the FFmpeg DLLs and the required MSVC runtime DLLs.
 #
 # Distribution validation uses the strict contract from docs/testing/toolchain.md
 # (BBT_DISTRIBUTION_VALIDATION=1 with all four BBT_*_PATH overrides).
@@ -34,19 +41,43 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
-py() { python3 "$@"; }
+# Rust installed with rustup is not always on the default Git Bash PATH.
+if [[ -d "$HOME/.cargo/bin" ]]; then
+  export PATH="$HOME/.cargo/bin:$PATH"
+fi
+
+# Stock macOS has python3; Windows Git Bash may expose a non-working python3
+# app-execution alias while a real `python` is installed.
+if command -v python3 >/dev/null 2>&1 && python3 -c 'import sys' >/dev/null 2>&1; then
+  py() { python3 "$@"; }
+elif command -v python >/dev/null 2>&1 && python -c 'import sys' >/dev/null 2>&1; then
+  py() { python "$@"; }
+else
+  echo "error: Python 3 is required" >&2
+  exit 1
+fi
+
 lock() {
   py -c 'import functools,json,sys; print(functools.reduce(lambda d,k: d[k], sys.argv[2].split("."), json.load(open(sys.argv[1]))))' \
     "$root/toolchain/toolchain.lock.json" "$1"
 }
 
 # Portable hashing: stock macOS has no sha256sum, Windows has no bash at all.
+# Git Bash tools emit POSIX paths (/c/...) that native Windows Python cannot
+# open directly, so normalize them before opening.
 hashfile() { # sha256 of one file
-  py -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"
+  py -c '
+import hashlib, os, re, sys
+p = sys.argv[1]
+if os.name == "nt":
+    m = re.match(r"^/([A-Za-z])/(.*)$", p)
+    if m:
+        p = f"{m.group(1).upper()}:/{m.group(2)}"
+print(hashlib.sha256(open(p, "rb").read()).hexdigest())' "$1"
 }
 hashfiles() { # combined sha256 of null-terminated file names on stdin
   py -c '
-import hashlib, sys
+import hashlib, os, re, sys
 
 def read0():
     buf = b""
@@ -62,11 +93,19 @@ def read0():
         else:
             buf += ch
 
+def native(raw):
+    if os.name == "nt":
+        text = raw.decode()
+        m = re.match(r"^/([A-Za-z])/(.*)$", text)
+        if m:
+            return f"{m.group(1).upper()}:/{m.group(2)}"
+    return raw
+
 h = hashlib.sha256()
 for n in read0():
     h.update(n)
     h.update(b"\0")
-    h.update(open(n, "rb").read())
+    h.update(open(native(n), "rb").read())
 print(h.hexdigest())'
 }
 
@@ -98,6 +137,23 @@ exe=""; [ "$host_os" = "windows" ] && exe=".exe"
 archive="$(lock "platforms.$platform.archive")"
 repo_owner_repo="$(git remote get-url origin | sed -E 's#^.*github\.com[:/]##; s#\.git$##')"
 
+native_path() {
+  if [[ "$host_os" == "windows" ]]; then
+    cygpath -w "$1"
+  else
+    printf '%s\n' "$1"
+  fi
+}
+
+to_posix_path() {
+  local p="$1"
+  if [[ "$host_os" == "windows" && "$p" =~ ^[A-Za-z]:[\\/] ]]; then
+    cygpath -u "$p"
+  else
+    printf '%s\n' "$p"
+  fi
+}
+
 # ── Options ───────────────────────────────────────────────────────────────────
 unit=""
 force=0
@@ -109,10 +165,145 @@ while [[ $# -gt 0 ]]; do
     --force) force=1; shift ;;
     --no-validate) validate=0; shift ;;
     --out) out_dir="${2:?--out needs a directory}"; mkdir -p "$out_dir"; shift 2 ;;
-    -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,40p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
+
+# ── Windows FFmpeg / MSVC runtime helpers ─────────────────────────────────────
+deckard_ffmpeg_out() {
+  local candidate="${BBT_DECKARD_FFMPEG_OUT:-}"
+  if [[ -z "$candidate" ]]; then
+    candidate="$root/../deckard-ffmpeg/build-win64/out"
+  fi
+  candidate="$(to_posix_path "$candidate")"
+  if [[ -d "$candidate" ]]; then
+    (cd "$candidate" && pwd)
+  fi
+}
+
+ffmpeg_shared_libs() {
+  py - "$platform" <<'PY'
+import json, sys
+d = json.load(open("toolchain/toolchain.lock.json"))
+p = d["platforms"][sys.argv[1]]
+ff = dict(d["ffmpeg"])
+ff.update(p.get("ffmpeg_override", {}))
+for name in ff.get("shared_libraries", []):
+    print(name)
+PY
+}
+
+msvc_runtime_libs() {
+  py - "$platform" <<'PY'
+import json, sys
+d = json.load(open("toolchain/toolchain.lock.json"))
+p = d["platforms"][sys.argv[1]]
+for name in p.get("msvc_runtime", {}).get("libraries", []):
+    print(name)
+PY
+}
+
+msvc_crt_dir() {
+  if [[ -n "${BBT_MSVC_RUNTIME_DIR:-}" ]]; then
+    local d
+    d="$(to_posix_path "$BBT_MSVC_RUNTIME_DIR")"
+    printf '%s\n' "$d"
+    return 0
+  fi
+  local out
+  out="$(pwsh -NoProfile -Command '$vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"; if (-not (Test-Path $vswhere)) { exit 1 }; $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath; if (-not $vs) { exit 1 }; foreach ($redist in (Get-ChildItem (Join-Path $vs "VC\Redist\MSVC") -Directory | Sort-Object Name -Descending)) { $x64 = Join-Path $redist.FullName "x64"; if (Test-Path $x64) { $crt = Get-ChildItem $x64 -Directory -Filter "Microsoft.VC*.CRT" | Select-Object -First 1; if ($crt) { Write-Output $crt.FullName; exit 0 } } }; exit 1' | tr -d '\r')"
+  if [[ -z "$out" ]]; then
+    return 1
+  fi
+  to_posix_path "$out"
+}
+
+msvc_redist_txt() {
+  if [[ -n "${BBT_MSVC_REDIST_TXT:-}" ]]; then
+    local f
+    f="$(to_posix_path "$BBT_MSVC_REDIST_TXT")"
+    printf '%s\n' "$f"
+    return 0
+  fi
+  local out
+  out="$(pwsh -NoProfile -Command '$vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"; if (-not (Test-Path $vswhere)) { exit 1 }; $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath; if (-not $vs) { exit 1 }; $p = Join-Path $vs "Licenses\1033\Redist.txt"; if (Test-Path $p) { Write-Output $p }' | tr -d '\r')"
+  if [[ -z "$out" ]]; then
+    return 1
+  fi
+  to_posix_path "$out"
+}
+
+stage_msvc_runtime() {
+  local crt
+  crt="$(msvc_crt_dir)" || {
+    echo "error: cannot locate the MSVC x64 CRT redistributable directory; set BBT_MSVC_RUNTIME_DIR" >&2
+    exit 1
+  }
+  local dll
+  while IFS= read -r dll; do
+    [[ -z "$dll" ]] && continue
+    if [[ ! -f "$crt/$dll" ]]; then
+      echo "error: MSVC runtime DLL not found: $crt/$dll" >&2
+      exit 1
+    fi
+    cp "$crt/$dll" dist/
+  done < <(msvc_runtime_libs | tr -d '\r')
+}
+
+stage_msvc_license() {
+  local redist
+  redist="$(msvc_redist_txt)" || {
+    echo "error: cannot locate Visual Studio Redist.txt; set BBT_MSVC_REDIST_TXT" >&2
+    exit 1
+  }
+  mkdir -p dist/licenses/msvc
+  cp "$redist" dist/licenses/msvc/Redist.txt
+}
+
+stage_ffmpeg_licenses() {
+  if [[ -d ffmpeg-dist/licenses || -f ffmpeg-dist/THIRD-PARTY-LICENSES || -f ffmpeg-dist/BUILD_INFO.txt ]]; then
+    mkdir -p dist/licenses/ffmpeg
+    if [[ -d ffmpeg-dist/licenses ]]; then
+      cp -R ffmpeg-dist/licenses/. dist/licenses/ffmpeg/
+    fi
+    local f
+    for f in THIRD-PARTY-LICENSES BUILD_INFO.txt LICENSE.txt; do
+      [[ -f "ffmpeg-dist/$f" ]] && cp "ffmpeg-dist/$f" dist/licenses/ffmpeg/
+    done
+    for f in ffmpeg-dist/COPYING.*; do
+      [[ -f "$f" ]] && cp "$f" dist/licenses/ffmpeg/
+    done
+  fi
+}
+
+configure_msvc_linker() {
+  if [[ "$host_os" != "windows" ]]; then
+    return 0
+  fi
+  if command -v cl >/dev/null 2>&1; then
+    local msvc_bin
+    msvc_bin="$(dirname "$(command -v cl)")"
+    export PATH="$msvc_bin:$PATH"
+    if [[ -z "${CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER:-}" && -x "$msvc_bin/link.exe" ]]; then
+      if command -v cygpath >/dev/null 2>&1; then
+        export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="$(cygpath -w "$msvc_bin/link.exe")"
+      else
+        export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="$msvc_bin/link.exe"
+      fi
+    fi
+    return 0
+  fi
+  if [[ -z "${CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER:-}" ]] && command -v pwsh >/dev/null 2>&1; then
+    local link_path link_posix
+    link_path="$(pwsh -NoProfile -Command '$vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"; if (-not (Test-Path $vswhere)) { exit 1 }; $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath; if (-not $vs) { exit 1 }; $msvc = Get-ChildItem (Join-Path $vs "VC\Tools\MSVC") -Directory | Sort-Object Name -Descending | Select-Object -First 1; $link = Join-Path $msvc.FullName "bin\Hostx64\x64\link.exe"; if (Test-Path $link) { Write-Output $link }' | tr -d '\r')"
+    if [[ -n "$link_path" ]]; then
+      link_posix="$(to_posix_path "$link_path")"
+      export PATH="$(dirname "$link_posix"):$PATH"
+      export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="$link_path"
+    fi
+  fi
+}
 
 # ── Cache keys ────────────────────────────────────────────────────────────────
 # Mirrors the per-unit keys the old GitHub Actions used: a unit is rebuilt only
@@ -124,11 +315,23 @@ cache_key() {
       py - "$platform" <<'PY'
 import hashlib, json, sys
 d = json.load(open("toolchain/toolchain.lock.json"))
-sub = {"ffmpeg": d["ffmpeg"], "ffmpeg_dependencies": d["ffmpeg_dependencies"], "platform": d["platforms"][sys.argv[1]]}
+p = d["platforms"][sys.argv[1]]
+ff = dict(d["ffmpeg"])
+ff.update(p.get("ffmpeg_override", {}))
+deps = p.get("ffmpeg_dependencies", d["ffmpeg_dependencies"])
+sub = {"ffmpeg": ff, "ffmpeg_dependencies": deps, "platform": p}
 print(hashlib.sha256(json.dumps(sub, sort_keys=True).encode()).hexdigest())
 PY
       find patches -name 'ffmpeg*.patch' -type f -print0 | sort -z | hashfiles
       hashfile scripts/toolchain/build_ffmpeg.sh
+      if [[ "$host_os" == "windows" ]]; then
+        local deckard
+        deckard="$(deckard_ffmpeg_out)"
+        if [[ -n "$deckard" && -f "$deckard/BUILD_INFO.txt" ]]; then
+          find "$deckard/bin" -maxdepth 1 -type f \( -name '*.exe' -o -name '*.dll' \) -print0 | sort -z | hashfiles
+          hashfile "$deckard/BUILD_INFO.txt"
+        fi
+      fi
       ;;
     atracdenc)
       py <<'PY'
@@ -162,6 +365,7 @@ sub = {"libwdi": d["tools"]["libwdi"]}
 print(hashlib.sha256(json.dumps(sub, sort_keys=True).encode()).hexdigest())
 PY
       hashfile scripts/toolchain/build-netmd-driver.ps1
+      hashfile tools/netmd-driver-installer/bakbeat-netmd-driver.c
       ;;
   esac
 }
@@ -184,7 +388,17 @@ mark_built() {
 unit_binaries_present() {
   local name="$1"
   case "$name" in
-    ffmpeg)    [[ -x "ffmpeg-dist/ffmpeg$exe" && -x "ffmpeg-dist/ffprobe$exe" ]] ;;
+    ffmpeg)
+      [[ -x "ffmpeg-dist/ffmpeg$exe" && -x "ffmpeg-dist/ffprobe$exe" ]] || return 1
+      if [[ "$host_os" == "windows" ]]; then
+        local dll
+        while IFS= read -r dll; do
+          [[ -z "$dll" ]] && continue
+          [[ -f "ffmpeg-dist/$dll" ]] || return 1
+        done < <(ffmpeg_shared_libs | tr -d '\r')
+      fi
+      return 0
+      ;;
     atracdenc) [[ -x "atracdenc-dist/atracdenc$exe" && -d "atracdenc-dist/relink" ]] ;;
     aal)       [[ -x "aal-dist/atracdenc-aal$exe" ]] ;;
     bbt)       [[ -x "bbt-dist/bbt$exe" ]] ;;
@@ -222,6 +436,87 @@ download_published_ffmpeg() {
   return "$rc"
 }
 
+reuse_local_deckard_ffmpeg() {
+  local src
+  src="$(deckard_ffmpeg_out)"
+  if [[ -z "$src" || ! -f "$src/bin/ffmpeg.exe" || ! -f "$src/bin/ffprobe.exe" ]]; then
+    return 1
+  fi
+  if [[ ! -f "$src/BUILD_INFO.txt" || ! -f "$src/THIRD-PARTY-LICENSES" || ! -d "$src/licenses" ]]; then
+    echo "error: Deckard FFmpeg output is incomplete: $src" >&2
+    return 1
+  fi
+  local version upstream
+  version="$(lock ffmpeg.version)"
+  upstream="$(py -c 'import json; d=json.load(open("toolchain/toolchain.lock.json")); print(d["platforms"]["windows-x86_64"]["ffmpeg_override"]["upstream_revision"][:10])')"
+  if ! grep -Fqx "version=$version" "$src/BUILD_INFO.txt" \
+     || ! grep -Fqx "license=GPL-3.0-or-later" "$src/BUILD_INFO.txt" \
+     || ! grep -Fqx "profile=BakBeat" "$src/BUILD_INFO.txt" \
+     || ! grep -Fqx "deckard-ffmpeg=$upstream" "$src/BUILD_INFO.txt"; then
+    echo "error: Deckard FFmpeg BUILD_INFO.txt does not match the locked Windows build: $src" >&2
+    return 1
+  fi
+  local first_line
+  first_line="$("$src/bin/ffmpeg.exe" -hide_banner -version 2>/dev/null | head -1 || true)"
+  if [[ "$first_line" != "ffmpeg version $version "* ]]; then
+    echo "error: Deckard ffmpeg.exe does not report the locked version $version: $first_line" >&2
+    return 1
+  fi
+  rm -rf ffmpeg-dist && mkdir -p ffmpeg-dist
+  cp "$src/bin/ffmpeg.exe" "$src/bin/ffprobe.exe" ffmpeg-dist/
+  cp "$src"/bin/*.dll ffmpeg-dist/
+  cp -R "$src/licenses" ffmpeg-dist/licenses
+  cp "$src/THIRD-PARTY-LICENSES" "$src/BUILD_INFO.txt" ffmpeg-dist/
+  local f
+  for f in "$src"/COPYING.* "$src"/LICENSE.txt; do
+    [[ -f "$f" ]] && cp "$f" ffmpeg-dist/
+  done
+  echo "reused Deckard FFmpeg distribution from $src"
+  return 0
+}
+
+reuse_netmd_driver() {
+  local reuse
+  reuse="$(to_posix_path "${BBT_NETMD_REUSE_DIR:-}")"
+  if [[ -z "$reuse" ]]; then
+    return 1
+  fi
+  if [[ ! -f "$reuse/bakbeat-netmd-driver.exe" \
+     || ! -f "$reuse/bakbeat-netmd-driver-corresponding-source.zip" \
+     || ! -f "$reuse/LICENSE-bakbeat-netmd-driver-LGPL-3.0.txt" ]]; then
+    echo "error: BBT_NETMD_REUSE_DIR does not contain the NetMD driver helper files: $reuse" >&2
+    exit 1
+  fi
+  py - "$reuse/bakbeat-netmd-driver-corresponding-source.zip" <<'PY'
+import json, sys, zipfile
+from pathlib import Path
+
+zpath = Path(sys.argv[1])
+lock = json.loads(Path("toolchain/toolchain.lock.json").read_text())
+expected_rev = lock["tools"]["libwdi"]["revision"].strip()
+current_helper = Path("tools/netmd-driver-installer/bakbeat-netmd-driver.c").read_bytes().replace(b"\r\n", b"\n")
+current_script = Path("scripts/toolchain/build-netmd-driver.ps1").read_bytes().replace(b"\r\n", b"\n")
+with zipfile.ZipFile(zpath) as z:
+    names = set(z.namelist())
+    for required in ("PINNED-LIBWDI-REVISION.txt", "bakbeat-netmd-driver.c", "build-netmd-driver.ps1"):
+        if required not in names:
+            raise SystemExit(f"reused NetMD source zip is missing {required}")
+    rev = z.read("PINNED-LIBWDI-REVISION.txt").decode().strip()
+    if rev != expected_rev:
+        raise SystemExit(f"reused NetMD source zip pins libwdi {rev}, expected {expected_rev}")
+    if z.read("bakbeat-netmd-driver.c").replace(b"\r\n", b"\n") != current_helper:
+        raise SystemExit("reused NetMD source zip helper differs from the repository helper")
+    if z.read("build-netmd-driver.ps1").replace(b"\r\n", b"\n") != current_script:
+        raise SystemExit("reused NetMD source zip build script differs from the repository script")
+PY
+  rm -rf netmd-dist && mkdir -p netmd-dist
+  cp "$reuse/bakbeat-netmd-driver.exe" \
+     "$reuse/bakbeat-netmd-driver-corresponding-source.zip" \
+     "$reuse/LICENSE-bakbeat-netmd-driver-LGPL-3.0.txt" netmd-dist/
+  echo "reused NetMD driver helper from $reuse"
+  return 0
+}
+
 build_unit() {
   local name="$1"
   echo ""
@@ -235,6 +530,15 @@ build_unit() {
 
   case "$name" in
     ffmpeg)
+      if [[ "$host_os" == "windows" ]]; then
+        if reuse_local_deckard_ffmpeg; then
+          mark_built ffmpeg
+          return 0
+        fi
+        echo "error: Windows FFmpeg must be reused from the Deckard MSVC build output." >&2
+        echo "       Set BBT_DECKARD_FFMPEG_OUT or place it at ../deckard-ffmpeg/build-win64/out." >&2
+        exit 1
+      fi
       # Prefer the pinned binaries published to the toolchain release; fall
       # back to a source build only when they are not published for this pin.
       if download_published_ffmpeg; then
@@ -268,6 +572,11 @@ build_unit() {
         echo "netmd is a Windows-only unit" >&2
         exit 2
       fi
+      if [[ -n "${BBT_NETMD_REUSE_DIR:-}" ]]; then
+        reuse_netmd_driver
+        mark_built netmd
+        return 0
+      fi
       if ! command -v pwsh >/dev/null 2>&1; then
         echo "error: pwsh is required to build the NetMD driver helper" >&2
         exit 1
@@ -285,6 +594,7 @@ build_unit() {
 }
 
 # ── Build units ───────────────────────────────────────────────────────────────
+configure_msvc_linker
 if [[ -n "$unit" ]]; then
   case "$unit" in
     ffmpeg|atracdenc|aal|bbt|netmd) ;;
@@ -312,6 +622,12 @@ echo ""
 echo "=== assembling dist/ ==="
 rm -rf dist && mkdir -p dist
 cp "ffmpeg-dist/ffmpeg$exe" "ffmpeg-dist/ffprobe$exe" dist/
+if [[ "$host_os" == "windows" ]]; then
+  cp ffmpeg-dist/*.dll dist/
+  stage_msvc_runtime
+  stage_msvc_license
+fi
+stage_ffmpeg_licenses
 cp atracdenc-dist/atracdenc* dist/
 cp -R atracdenc-dist/relink dist/relink
 cp aal-dist/atracdenc-aal* dist/
@@ -331,6 +647,7 @@ if [[ "$validate" -eq 1 ]]; then
   py scripts/toolchain/verify_toolchain.py \
     --manifest toolchain/toolchain.lock.json \
     --platform "$platform" \
+    --dist-dir dist \
     --ffmpeg "dist/ffmpeg$exe" \
     --ffprobe "dist/ffprobe$exe" \
     --atracdenc "dist/atracdenc$exe" \
@@ -341,20 +658,51 @@ if [[ "$validate" -eq 1 ]]; then
   echo ""
   echo "=== strict distribution validation ==="
   export BBT_DISTRIBUTION_VALIDATION=1
-  export BBT_FFMPEG_PATH="$PWD/dist/ffmpeg$exe"
-  export BBT_FFPROBE_PATH="$PWD/dist/ffprobe$exe"
-  export BBT_ATRACDENC_PATH="$PWD/dist/atracdenc$exe"
-  export BBT_ATRACDENC_AAL_PATH="$PWD/dist/atracdenc-aal$exe"
+  export BBT_FFMPEG_PATH="$(native_path "$PWD/dist/ffmpeg$exe")"
+  export BBT_FFPROBE_PATH="$(native_path "$PWD/dist/ffprobe$exe")"
+  export BBT_ATRACDENC_PATH="$(native_path "$PWD/dist/atracdenc$exe")"
+  export BBT_ATRACDENC_AAL_PATH="$(native_path "$PWD/dist/atracdenc-aal$exe")"
   export PATH="$PWD/dist:$PATH"
-  cargo test --locked -- --nocapture
+  configure_msvc_linker
+  if [[ "$host_os" == "windows" ]]; then
+    # The Deckard production FFmpeg is intentionally built without lavfi and
+    # test source filters (sine/testsrc/aevalsrc/noise). Run the unit test suite
+    # (excluding the one unit test that generates an AAC fixture via lavfi);
+    # end-to-end media verification is performed by the packaged smoke test
+    # below using the bundled executables and DLLs.
+    cargo test --locked --bin bbt -- --nocapture \
+      --skip probe::tests::verify_rejects_native_ffmpeg_aac_priming
+  else
+    cargo test --locked -- --nocapture
+  fi
+
+  echo ""
+  echo "=== generating corresponding source ==="
+  fetch_args=(--manifest toolchain/toolchain.lock.json --platform "$platform" --output source-dist)
+  if [[ -d dist/licenses ]]; then
+    fetch_args+=(--extra-license-dir dist/licenses)
+  fi
+  if [[ -d ffmpeg-dist && ( -d ffmpeg-dist/licenses || -f ffmpeg-dist/THIRD-PARTY-LICENSES ) ]]; then
+    fetch_args+=(--ffmpeg-dist ffmpeg-dist)
+  fi
+  py scripts/toolchain/fetch_sources.py "${fetch_args[@]}"
+  if [[ "$host_os" == "windows" ]]; then
+    mkdir -p dist/SOURCE
+    cp source-dist/*.tar.gz dist/SOURCE/
+  fi
 
   echo ""
   echo "=== generating compliance materials ==="
-  py scripts/toolchain/generate_compliance.py \
-    --manifest toolchain/toolchain.lock.json \
-    --platform "$platform" \
-    --output dist \
+  compliance_args=(
+    --manifest toolchain/toolchain.lock.json
+    --platform "$platform"
+    --output dist
     --bin-dir dist
+  )
+  if [[ -d ffmpeg-dist ]]; then
+    compliance_args+=(--ffmpeg-dist ffmpeg-dist)
+  fi
+  py scripts/toolchain/generate_compliance.py "${compliance_args[@]}"
 
   echo ""
   echo "=== packaged distribution smoke test ==="
@@ -367,14 +715,6 @@ else
   echo ""
   echo "=== validation skipped (--no-validate) ==="
 fi
-
-# ── Corresponding source ──────────────────────────────────────────────────────
-echo ""
-echo "=== generating corresponding source ==="
-py scripts/toolchain/fetch_sources.py \
-  --manifest toolchain/toolchain.lock.json \
-  --platform "$platform" \
-  --output source-dist
 
 # ── Package ───────────────────────────────────────────────────────────────────
 echo ""

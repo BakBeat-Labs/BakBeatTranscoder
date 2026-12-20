@@ -44,13 +44,29 @@ ref="$(lock ffmpeg.ref)"
 echo "publishing pinned FFmpeg $ref for $platform"
 
 # Reuse the cached unit build from scripts/build.sh when it matches the pin;
-# only compile from source when it is missing.
+# only compile from source when it is missing (macOS/Linux). Windows reuses the
+# local Deckard MSVC shared-library build output and never invokes Docker.
 if [[ -x "ffmpeg-dist/ffmpeg$exe" && -x "ffmpeg-dist/ffprobe$exe" ]] \
    && [[ -f "ffmpeg-dist/.bbt-build-key" ]]; then
   echo "reusing ffmpeg-dist/ (cached unit build)"
-  mkdir -p ffmpeg-build
-  cp "ffmpeg-dist/ffmpeg$exe" "ffmpeg-dist/ffprobe$exe" ffmpeg-build/
+  rm -rf ffmpeg-build && mkdir -p ffmpeg-build
+  if [[ "$host_os" == "windows" ]]; then
+    cp ffmpeg-dist/ffmpeg.exe ffmpeg-dist/ffprobe.exe ffmpeg-dist/*.dll ffmpeg-build/
+    for f in licenses THIRD-PARTY-LICENSES BUILD_INFO.txt LICENSE.txt; do
+      [[ -e "ffmpeg-dist/$f" ]] && cp -R "ffmpeg-dist/$f" ffmpeg-build/
+    done
+    for f in ffmpeg-dist/COPYING.*; do
+      [[ -f "$f" ]] && cp "$f" ffmpeg-build/
+    done
+  else
+    cp "ffmpeg-dist/ffmpeg$exe" "ffmpeg-dist/ffprobe$exe" ffmpeg-build/
+  fi
 else
+  if [[ "$host_os" == "windows" ]]; then
+    echo "error: no cached Windows FFmpeg build in ffmpeg-dist/." >&2
+    echo "       Run scripts/build.sh --unit ffmpeg first (reuses the Deckard MSVC output)." >&2
+    exit 1
+  fi
   echo "no cached FFmpeg build; compiling from source (one-time, per pin)"
   rm -rf ffmpeg-build && mkdir -p ffmpeg-build
   bash scripts/toolchain/build_ffmpeg.sh "$target" ffmpeg-build
@@ -65,6 +81,14 @@ if [[ "$host_os" != "windows" ]]; then
 else
   test -f ffmpeg-build/ffmpeg.exe
   test -f ffmpeg-build/ffprobe.exe
+  test -f ffmpeg-build/avcodec-63.dll
+  test -f ffmpeg-build/avformat-63.dll
+  test -f ffmpeg-build/avutil-61.dll
+  test -f ffmpeg-build/avfilter-12.dll
+  test -f ffmpeg-build/swscale-10.dll
+  test -f ffmpeg-build/swresample-7.dll
+  test -f ffmpeg-build/THIRD-PARTY-LICENSES
+  test -d ffmpeg-build/licenses
 fi
 if [[ "$host_os" == "macos" ]]; then
   lipo -archs ffmpeg-build/ffmpeg | grep -qw arm64
