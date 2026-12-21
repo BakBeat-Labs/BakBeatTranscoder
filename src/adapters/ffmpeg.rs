@@ -30,6 +30,12 @@ use crate::progress::EncodeProgressSample;
 /// 0.5s; coalescing to ~1 Hz keeps NDJSON volume bounded for long movies.
 const PROGRESS_THROTTLE: Duration = Duration::from_secs(1);
 
+/// Movie timescale for MP4/MOV-family video outputs. A bounded timescale keeps
+/// long movies within version-0 32-bit duration fields; legacy players reject
+/// version-1 headers and oversized timescales. Clean Mac BBT and HandBrake
+/// references use 1,000.
+const VIDEO_MOVIE_TIMESCALE: u32 = 1000;
+
 pub struct FfmpegAdapter {
     binary: PathBuf,
     /// Encoders reported by the active binary's `-encoders` output. Codec
@@ -277,6 +283,9 @@ impl FfmpegAdapter {
         }
 
         if p.media_type == MediaType::Video {
+            if uses_movie_timescale(&p.container) {
+                args.extend(["-movie_timescale".into(), VIDEO_MOVIE_TIMESCALE.to_string()]);
+            }
             args.extend(["-f".into(), p.container.clone()]);
             if let Some(movflags) = &p.movflags {
                 args.extend(["-movflags".into(), movflags.clone()]);
@@ -372,47 +381,6 @@ impl FfmpegAdapter {
         }
 
         Ok(())
-    }
-
-    fn encode_with_rebuilt_aac_timing(
-        &self,
-        node: &ExecutionNode,
-        progress: Option<&mut dyn FnMut(EncodeProgressSample)>,
-    ) -> Result<ArtifactInfo, AdapterError> {
-        let parent = node
-            .output_path
-            .parent()
-            .unwrap_or_else(|| std::path::Path::new("."));
-        let temp_dir = tempfile::Builder::new()
-            .prefix(".bbt-ffmpeg-")
-            .tempdir_in(parent)
-            .map_err(AdapterError::Io)?;
-        let primary_output = temp_dir
-            .path()
-            .join(format!("primary.{}", node.params.extension));
-        let rebuilt_audio = temp_dir.path().join("rebuilt-audio.aac");
-
-        let primary_args = self.build_args_with_output(node, &primary_output)?;
-        if let Some(progress) = progress {
-            let primary_args = with_progress_args(primary_args);
-            self.run_ffmpeg_with_progress(
-                &primary_args,
-                &primary_output,
-                source_duration_ms(node),
-                progress,
-            )?;
-        } else {
-            self.run_ffmpeg(&primary_args, &primary_output)?;
-        }
-
-        let rebuild_audio_args =
-            build_rebuild_aac_audio_args(node, &primary_output, &rebuilt_audio);
-        self.run_ffmpeg(&rebuild_audio_args, &primary_output)?;
-
-        let final_mux_args = build_final_aac_timing_mux_args(node, &primary_output, &rebuilt_audio);
-        self.run_ffmpeg(&final_mux_args, &node.output_path)?;
-
-        probe_output(&node.output_path)
     }
 
     fn encode_zero_priming_aac_m4b(
@@ -568,10 +536,10 @@ impl FfmpegAdapter {
             return self.encode_zero_priming_aac_m4b(node);
         }
 
-        if video_aac_output_needs_timing_rebuild(node) {
-            return self.encode_with_rebuilt_aac_timing(node, progress);
-        }
-
+        // Video AAC MP4-family output is produced in a single FFmpeg pass.
+        // Re-encoding the audio through raw ADTS and remuxing discarded AAC
+        // priming/edit-list timing and metadata, degraded audio, and let the
+        // final mux choose an oversized movie timescale.
         let args = self.build_args(node)?;
         if let Some(progress) = progress {
             let args = with_progress_args(args);
@@ -721,13 +689,6 @@ fn parse_progress_speed(value: &str) -> Option<f64> {
     value.parse().ok()
 }
 
-fn video_aac_output_needs_timing_rebuild(node: &ExecutionNode) -> bool {
-    let p = &node.params;
-    p.media_type == MediaType::Video
-        && p.audio_codec == "aac"
-        && matches!(p.container.as_str(), "ipod" | "mp4" | "mov")
-}
-
 fn audio_aac_output_needs_zero_priming(node: &ExecutionNode) -> bool {
     crate::mp4_aac::is_zero_priming_aac_m4b_target(
         node.params.media_type == MediaType::Audio,
@@ -743,6 +704,13 @@ fn audio_uses_ipod_mux(p: &crate::graph::EncodeParams) -> bool {
         && (p.container.eq_ignore_ascii_case("ipod")
             || p.container.eq_ignore_ascii_case("m4b")
             || p.extension.eq_ignore_ascii_case("m4b"))
+}
+
+fn uses_movie_timescale(container: &str) -> bool {
+    matches!(
+        container.to_ascii_lowercase().as_str(),
+        "ipod" | "mp4" | "mov"
+    )
 }
 
 fn ipod_mux_name(_p: &crate::graph::EncodeParams) -> &'static str {
@@ -842,96 +810,6 @@ fn build_zero_priming_ipod_mux_args(node: &ExecutionNode, stripped_adts: &Path) 
     } else {
         args.extend(["-movflags".to_string(), "+faststart".to_string()]);
     }
-    args.push(node.output_path.to_string_lossy().into_owned());
-    args
-}
-
-fn build_rebuild_aac_audio_args(
-    node: &ExecutionNode,
-    primary_output: &Path,
-    rebuilt_audio: &Path,
-) -> Vec<String> {
-    let p = &node.params;
-    let mut args = vec![
-        "-y".to_string(),
-        "-i".to_string(),
-        primary_output.to_string_lossy().into_owned(),
-        "-map".to_string(),
-        "0:a:0".to_string(),
-        "-vn".to_string(),
-        "-c:a".to_string(),
-        "aac".to_string(),
-    ];
-
-    if let Some(profile) = &p.audio_profile {
-        if let Ok(profile) = codec_profile::audio_profile_argument(&p.audio_codec, profile) {
-            args.extend(["-profile:a".to_string(), profile]);
-        }
-    }
-
-    if let Some(kbps) = p.audio_bitrate_kbps {
-        args.extend(["-b:a".to_string(), format!("{kbps}k")]);
-    }
-
-    args.extend([
-        "-ar".to_string(),
-        p.sample_rate_hz.to_string(),
-        "-ac".to_string(),
-        p.channels.to_string(),
-        "-af".to_string(),
-        "asetpts=N/SR/TB".to_string(),
-        "-f".to_string(),
-        "adts".to_string(),
-        rebuilt_audio.to_string_lossy().into_owned(),
-    ]);
-
-    args
-}
-
-fn build_final_aac_timing_mux_args(
-    node: &ExecutionNode,
-    primary_output: &Path,
-    rebuilt_audio: &Path,
-) -> Vec<String> {
-    let p = &node.params;
-    let mut args = vec![
-        "-y".to_string(),
-        "-i".to_string(),
-        primary_output.to_string_lossy().into_owned(),
-        "-i".to_string(),
-        rebuilt_audio.to_string_lossy().into_owned(),
-        "-map".to_string(),
-        "0:v:0".to_string(),
-        "-map".to_string(),
-        "1:a:0".to_string(),
-    ];
-
-    if p.poster_artwork_path.is_some() {
-        args.extend([
-            "-map".to_string(),
-            "0:v:1?".to_string(),
-            "-disposition:v:1".to_string(),
-            "attached_pic".to_string(),
-        ]);
-    }
-
-    args.extend([
-        "-sn".to_string(),
-        "-dn".to_string(),
-        "-c".to_string(),
-        "copy".to_string(),
-        "-map_metadata".to_string(),
-        "-1".to_string(),
-        "-map_chapters".to_string(),
-        "-1".to_string(),
-        "-f".to_string(),
-        p.container.clone(),
-    ]);
-
-    if let Some(movflags) = &p.movflags {
-        args.extend(["-movflags".to_string(), movflags.clone()]);
-    }
-
     args.push(node.output_path.to_string_lossy().into_owned());
     args
 }
@@ -1203,83 +1081,55 @@ mod tests {
     }
 
     #[test]
-    fn legacy_mp4_aac_video_outputs_rebuild_audio_timing() {
+    fn video_mp4_family_targets_set_bounded_movie_timescale() {
+        let adapter = FfmpegAdapter::for_testing(true);
+        for container in ["ipod", "mp4", "mov"] {
+            let mut node = gpx_mt861b_video_node();
+            node.output_path = format!("/tmp/out.{container}").into();
+            node.params.container = container.to_string();
+            node.params.extension = container.to_string();
+            node.params.audio_codec = "aac".to_string();
+
+            let args = adapter.build_args(&node).unwrap();
+            assert_eq!(
+                windows_containing(&args, "-movie_timescale"),
+                Some("1000"),
+                "container {container} must bound the movie timescale"
+            );
+            assert_eq!(windows_containing(&args, "-f"), Some(container));
+            assert_eq!(windows_containing(&args, "-map_metadata"), Some("0"));
+            assert_eq!(windows_containing(&args, "-codec:a"), Some("aac"));
+        }
+
+        let mut avi = gpx_mt861b_video_node();
+        avi.params.audio_codec = "aac".to_string();
+        let args = adapter.build_args(&avi).unwrap();
+        assert_eq!(windows_containing(&args, "-movie_timescale"), None);
+    }
+
+    #[test]
+    fn video_aac_mp4_output_uses_single_pass_without_adts_rebuild() {
+        let adapter = FfmpegAdapter::for_testing(true);
         let mut node = gpx_mt861b_video_node();
         node.output_path = "/tmp/out.m4v".into();
         node.params.container = "ipod".to_string();
         node.params.extension = "m4v".to_string();
         node.params.audio_codec = "aac".to_string();
-
-        assert!(video_aac_output_needs_timing_rebuild(&node));
-
-        node.params.audio_codec = "mp3".to_string();
-        assert!(!video_aac_output_needs_timing_rebuild(&node));
-
-        node.params.audio_codec = "aac".to_string();
-        node.params.container = "avi".to_string();
-        assert!(!video_aac_output_needs_timing_rebuild(&node));
-    }
-
-    #[test]
-    fn rebuilt_aac_audio_args_force_fresh_sample_timestamps() {
-        let mut node = gpx_mt861b_video_node();
-        node.params.audio_codec = "aac".to_string();
-        node.params.audio_bitrate_kbps = Some(224);
+        node.params.audio_bitrate_kbps = Some(160);
         node.params.sample_rate_hz = 48000;
         node.params.channels = 2;
-
-        let args = build_rebuild_aac_audio_args(
-            &node,
-            std::path::Path::new("/tmp/primary.m4v"),
-            std::path::Path::new("/tmp/rebuilt.aac"),
-        );
-
-        assert_eq!(windows_containing(&args, "-map"), Some("0:a:0"));
-        assert!(args.contains(&"-vn".to_string()));
-        assert_eq!(windows_containing(&args, "-c:a"), Some("aac"));
-        assert_eq!(windows_containing(&args, "-b:a"), Some("224k"));
-        assert_eq!(windows_containing(&args, "-ar"), Some("48000"));
-        assert_eq!(windows_containing(&args, "-ac"), Some("2"));
-        assert_eq!(windows_containing(&args, "-af"), Some("asetpts=N/SR/TB"));
-        assert_eq!(windows_containing(&args, "-f"), Some("adts"));
-        assert_eq!(args.last().map(String::as_str), Some("/tmp/rebuilt.aac"));
-    }
-
-    #[test]
-    fn final_aac_timing_mux_copies_video_and_rebuilt_audio() {
-        let mut node = gpx_mt861b_video_node();
-        node.output_path = "/tmp/out.m4v".into();
-        node.params.container = "ipod".to_string();
-        node.params.extension = "m4v".to_string();
-        node.params.audio_codec = "aac".to_string();
-        node.params.poster_artwork_path = Some("/tmp/poster.jpg".into());
         node.params.movflags = Some("+faststart".to_string());
 
-        let args = build_final_aac_timing_mux_args(
-            &node,
-            std::path::Path::new("/tmp/primary.m4v"),
-            std::path::Path::new("/tmp/rebuilt.aac"),
-        );
-
-        assert!(args
-            .windows(2)
-            .any(|w| w[0] == "-i" && w[1] == "/tmp/primary.m4v"));
-        assert!(args
-            .windows(2)
-            .any(|w| w[0] == "-i" && w[1] == "/tmp/rebuilt.aac"));
-        assert!(args.windows(2).any(|w| w[0] == "-map" && w[1] == "0:v:0"));
-        assert!(args.windows(2).any(|w| w[0] == "-map" && w[1] == "1:a:0"));
-        assert!(args.windows(2).any(|w| w[0] == "-map" && w[1] == "0:v:1?"));
-        assert_eq!(
-            windows_containing(&args, "-disposition:v:1"),
-            Some("attached_pic")
-        );
-        assert_eq!(windows_containing(&args, "-c"), Some("copy"));
-        assert_eq!(windows_containing(&args, "-map_metadata"), Some("-1"));
-        assert_eq!(windows_containing(&args, "-map_chapters"), Some("-1"));
+        let args = adapter.build_args(&node).unwrap();
+        assert_eq!(args.last().map(String::as_str), Some("/tmp/out.m4v"));
+        assert_eq!(windows_containing(&args, "-movie_timescale"), Some("1000"));
+        assert_eq!(windows_containing(&args, "-map_metadata"), Some("0"));
+        assert_eq!(windows_containing(&args, "-codec:a"), Some("aac"));
         assert_eq!(windows_containing(&args, "-f"), Some("ipod"));
         assert_eq!(windows_containing(&args, "-movflags"), Some("+faststart"));
-        assert_eq!(args.last().map(String::as_str), Some("/tmp/out.m4v"));
+        assert!(!args.iter().any(|arg| arg == "adts"));
+        assert!(!args.iter().any(|arg| arg == "asetpts=N/SR/TB"));
+        assert!(!args.iter().any(|arg| arg == "rebuilt-audio.aac"));
     }
 
     #[test]
