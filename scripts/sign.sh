@@ -145,7 +145,9 @@ sign_macos() {
   done
 
   # Sign every standalone Mach-O member in the LGPL relink kit (fat relocatable
-  # objects), then re-verify it and repackage the archive.
+  # objects), then re-verify it and repackage the archive. The signing
+  # workspace (relink-x) is removed afterward so it never leaks into the
+  # packaged distribution.
   if [[ -d "$work/relink" ]]; then
     rm -rf "$work/relink-x"; mkdir -p "$work/relink-x"
     tar -xzf "$work/relink/atracdenc-relink-kit.tar.gz" -C "$work/relink-x"
@@ -159,6 +161,7 @@ sign_macos() {
     done < <(find "$work/relink-x" -type f)
     rm -f "$work/relink/atracdenc-relink-kit.tar.gz"
     tar -czf "$work/relink/atracdenc-relink-kit.tar.gz" -C "$work/relink-x" atracdenc-build libsndfile-install RELINK.md
+    rm -rf "$work/relink-x"
   fi
 
   (cd "$work" && tar -czf "$ARCHIVE" .)
