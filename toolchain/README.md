@@ -58,11 +58,19 @@ scripts/build.sh --no-validate        # dev only: skip strict validation
 - Each unit builds into its own cache directory (`ffmpeg-dist/`,
   `atracdenc-dist/`, `aal-dist/`, `bbt-dist/`, `netmd-dist/`) and is reused when
   the locked inputs are unchanged, so a single tool can be updated without
-  rebuilding the others.
+  rebuilding the others. Cache keys are platform-scoped: build-recipe hashing
+  covers only the branches of each shared build script that execute on the
+  host platform (see `docs/testing/toolchain.md`), so Windows-only recipe
+  changes do not invalidate macOS caches and vice versa.
 - FFmpeg first downloads the pinned binaries published on the toolchain release
-  (tagged by the FFmpeg ref); a source build is only the fallback for a pin that
-  has not been published yet. Publish them once per pin with
-  `scripts/publish-toolchain.sh` so later builds are seconds, not hours.
+  (tagged by the FFmpeg ref, e.g. `deckard-9.1-p9.2`); a source build is only
+  the fallback for a pin that has not been published yet. Publish them once per
+  pin with `scripts/publish-toolchain.sh` so later builds are seconds, not
+  hours. The toolchain release carries the binary archive, `SHA256SUMS`, the
+  licensing materials (`GPL-3.0.txt`, `THIRD-PARTY-LICENSES`,
+  `SOURCE-OFFER.md`), and the corresponding-source archive from `source-dist/`.
+  `scripts/publish-toolchain.sh --use-pkg` republishes an already-verified
+  `pkg/ffmpeg-<platform>.tar.gz` without rebuilding FFmpeg.
 - On Windows, FFmpeg is reused from the completed Deckard MSVC build output
   (default sibling `../deckard-ffmpeg/build-win64/out`; override with
   `BBT_DECKARD_FFMPEG_OUT`). The Windows build uses the Deckard shared-library
@@ -81,10 +89,23 @@ scripts/build.sh --no-validate        # dev only: skip strict validation
 Signing and publishing are separate, local, and only when you choose:
 
 ```bash
-scripts/sign.sh bbt-macos-arm64.tar.gz        # macOS codesign+notarize,
-                                              # Linux GPG, Windows signtool
-scripts/publish.sh 1.2.3                      # create tag + GitHub Release
+scripts/sign.sh bbt-macos-arm64.tar.gz     # macOS: Developer ID codesign of every
+                                           # binary + notarization via the
+                                           # `bakbeat-notary` keychain profile
+                                           # + stapling, reusing BakBeatMac's
+                                           # release workflow; Linux GPG,
+                                           # Windows signtool
+scripts/publish.sh 1.2.3                   # create tag + GitHub Release
 ```
+
+The macOS signing flow mirrors the BakBeat local release contract
+(`BakBeatMac/Scripts/release`): the same single Developer ID Application
+identity selection, hardened-runtime codesign of every bundled executable, a
+notarytool submission through the shared `bakbeat-notary` keychain profile, and
+ticket stapling where the artifact type supports it (a bare `.tar.gz` is
+notarized but cannot hold a staple; BakBeat's DMG packaging staples in the
+downstream app). In-archive `checksums.sha256` are regenerated after signing so
+the shipped archive stays internally consistent.
 
 The Windows, macOS, Linux, and downstream packaging steps fail closed on any
 manifest or binary mismatch. A successful compilation alone is not a passing

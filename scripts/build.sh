@@ -308,6 +308,12 @@ configure_msvc_linker() {
 # ── Cache keys ────────────────────────────────────────────────────────────────
 # Mirrors the per-unit keys the old GitHub Actions used: a unit is rebuilt only
 # when its locked inputs (or its build script/patches/source) change.
+#
+# Build recipe hashing is platform-scoped via scripts/toolchain/recipe_digest.py:
+# only the portion of the shared per-unit build script that is effective for the
+# current platform is hashed, so a change to another platform's branch (e.g. a
+# Windows-only tweak) does not invalidate this platform's cache, while a change
+# to this platform's own recipe still does.
 cache_key() {
   local name="$1"
   case "$name" in
@@ -323,7 +329,7 @@ sub = {"ffmpeg": ff, "ffmpeg_dependencies": deps, "platform": p}
 print(hashlib.sha256(json.dumps(sub, sort_keys=True).encode()).hexdigest())
 PY
       find patches -name 'ffmpeg*.patch' -type f -print0 | sort -z | hashfiles
-      hashfile scripts/toolchain/build_ffmpeg.sh
+      py scripts/toolchain/recipe_digest.py ffmpeg "$platform" scripts/toolchain/build_ffmpeg.sh
       if [[ "$host_os" == "windows" ]]; then
         local deckard
         deckard="$(deckard_ffmpeg_out)"
@@ -340,7 +346,7 @@ d = json.load(open("toolchain/toolchain.lock.json"))
 sub = {"atracdenc": d["tools"]["atracdenc"], "libsndfile": d["tools"]["libsndfile"]}
 print(hashlib.sha256(json.dumps(sub, sort_keys=True).encode()).hexdigest())
 PY
-      hashfile scripts/toolchain/build_atracdenc.sh
+      py scripts/toolchain/recipe_digest.py atracdenc "$platform" scripts/toolchain/build_atracdenc.sh
       ;;
     aal)
       py <<'PY'
@@ -349,13 +355,13 @@ d = json.load(open("toolchain/toolchain.lock.json"))
 sub = {"atracdenc-aal": d["tools"]["atracdenc-aal"]}
 print(hashlib.sha256(json.dumps(sub, sort_keys=True).encode()).hexdigest())
 PY
-      hashfile scripts/toolchain/build_aal.py
+      py scripts/toolchain/recipe_digest.py aal "$platform" scripts/toolchain/build_aal.py
       ;;
     bbt)
       hashfile Cargo.lock
       hashfile Cargo.toml
       find src -type f -print0 | sort -z | hashfiles
-      hashfile scripts/toolchain/build_bbt.sh
+      py scripts/toolchain/recipe_digest.py bbt "$platform" scripts/toolchain/build_bbt.sh
       ;;
     netmd)
       py <<'PY'

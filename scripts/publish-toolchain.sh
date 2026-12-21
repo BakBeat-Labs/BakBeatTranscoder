@@ -7,9 +7,18 @@
 #
 #   scripts/publish-toolchain.sh            build + publish for this host
 #   scripts/publish-toolchain.sh --build-only   build without publishing
+#   scripts/publish-toolchain.sh --use-pkg      publish the already-verified
+#                                               pkg/ffmpeg-<platform>.tar.gz
+#                                               without rebuilding anything
 #
 # Requires the GitHub CLI (gh) and push access. The assets are keyed by the
 # pinned ref (e.g. deckard-9.1-p9.2), so an existing release is updated in place.
+#
+# The published release carries, in addition to the binary archive and
+# SHA256SUMS, the applicable licensing materials (GPL-3.0.txt,
+# THIRD-PARTY-LICENSES, SOURCE-OFFER.md) and, when present, the
+# corresponding-source archive from source-dist/ so the GPL offer is complete
+# at the toolchain release itself.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -22,7 +31,15 @@ lock() {
 }
 
 publish=1
-if [[ "${1:-}" == "--build-only" ]]; then publish=0; fi
+use_pkg=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --build-only) publish=0 ;;
+    --use-pkg) use_pkg=1 ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
 
 os="$(uname -s)"
 case "$os" in
@@ -43,10 +60,15 @@ exe=""; [ "$host_os" = "windows" ] && exe=".exe"
 ref="$(lock ffmpeg.ref)"
 echo "publishing pinned FFmpeg $ref for $platform"
 
-# Reuse the cached unit build from scripts/build.sh when it matches the pin;
-# only compile from source when it is missing (macOS/Linux). Windows reuses the
-# local Deckard MSVC shared-library build output and never invokes Docker.
-if [[ -x "ffmpeg-dist/ffmpeg$exe" && -x "ffmpeg-dist/ffprobe$exe" ]] \
+if [[ "$use_pkg" -eq 1 ]]; then
+  if [[ ! -f "pkg/ffmpeg-$platform.tar.gz" ]]; then
+    echo "error: --use-pkg requires pkg/ffmpeg-$platform.tar.gz" >&2
+    exit 1
+  fi
+  echo "reusing verified pkg/ffmpeg-$platform.tar.gz (no rebuild)"
+  rm -rf ffmpeg-build && mkdir -p ffmpeg-build
+  tar -xzf "pkg/ffmpeg-$platform.tar.gz" -C ffmpeg-build
+elif [[ -x "ffmpeg-dist/ffmpeg$exe" && -x "ffmpeg-dist/ffprobe$exe" ]] \
    && [[ -f "ffmpeg-dist/.bbt-build-key" ]]; then
   echo "reusing ffmpeg-dist/ (cached unit build)"
   rm -rf ffmpeg-build && mkdir -p ffmpeg-build
@@ -96,8 +118,10 @@ if [[ "$host_os" == "macos" ]]; then
 fi
 
 mkdir -p pkg
-tar -czf "pkg/ffmpeg-$platform.tar.gz" -C ffmpeg-build .
-echo "built pkg/ffmpeg-$platform.tar.gz"
+if [[ "$use_pkg" -eq 0 ]]; then
+  tar -czf "pkg/ffmpeg-$platform.tar.gz" -C ffmpeg-build .
+fi
+echo "release artifact: pkg/ffmpeg-$platform.tar.gz"
 
 if [[ "$publish" -eq 0 ]]; then
   echo "not publishing (--build-only)"
@@ -108,9 +132,36 @@ command -v gh >/dev/null 2>&1 || { echo "error: GitHub CLI (gh) is required" >&2
 repo="$(git remote get-url origin | sed -E 's#^.*github\.com[:/]##; s#\.git$##')"
 
 cd pkg
-for f in ffmpeg-*.tar.gz; do
-  py -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest()+"  "+sys.argv[1])' "$f"
-done > SHA256SUMS
+
+# Stage the applicable licensing and corresponding-source materials at the
+# toolchain release itself, so the GPL offer does not depend on a later BBT
+# version release.
+if [[ "$host_os" != "windows" ]]; then
+  for src in "$root/licenses/GPL-3.0.txt" "$root/THIRD-PARTY-LICENSES" "$root/SOURCE-OFFER.md"; do
+    [[ -f "$src" ]] && cp "$src" .
+  done
+  # Corresponding source generated from the same lock manifest.
+  for src in "$root"/source-dist/*-SOURCE.tar.gz; do
+    [[ -f "$src" ]] && cp "$src" .
+  done
+elif [[ -d ffmpeg-build/licenses ]]; then
+  cp -R ffmpeg-build/licenses ./licenses
+  for f in THIRD-PARTY-LICENSES LICENSE.txt; do
+    [[ -f "ffmpeg-build/$f" ]] && cp "ffmpeg-build/$f" .
+  done
+fi
+
+rm -f SHA256SUMS
+files=()
+for f in ./*; do
+  [[ "$f" == "./SHA256SUMS" ]] && continue
+  files+=("$f")
+done
+py -c '
+import hashlib, os, sys
+for name in sorted(sys.argv[1:]):
+    print(hashlib.sha256(open(name, "rb").read()).hexdigest() + "  " + os.path.basename(name))
+' "${files[@]}" > SHA256SUMS
 cat SHA256SUMS
 
 if gh release view "$ref" --repo "$repo" >/dev/null 2>&1; then
@@ -118,7 +169,8 @@ if gh release view "$ref" --repo "$repo" >/dev/null 2>&1; then
 else
   gh release create "$ref" ./* --repo "$repo" \
     --title "Toolchain FFmpeg $ref" \
-    --notes "Prebuilt GPL deckard FFmpeg/ffprobe for BakBeat Transcoder. Consumed by scripts/build.sh instead of compiling from source. Pinned in toolchain/toolchain.lock.json."
+    --notes "Prebuilt GPL deckard FFmpeg/ffprobe for BakBeat Transcoder. Consumed by scripts/build.sh instead of compiling from source. Pinned in toolchain/toolchain.lock.json. \
+Licensing: GPL-3.0.txt, THIRD-PARTY-LICENSES. Corresponding source: source-dist/*-SOURCE.tar.gz attached."
 fi
 echo ""
 echo "=== published: https://github.com/$repo/releases/tag/$ref ==="

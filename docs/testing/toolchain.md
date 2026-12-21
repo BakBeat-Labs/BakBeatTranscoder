@@ -157,6 +157,46 @@ into `dist/`, and runs the strict suite before packaging:
 The source-built BBT used by Cargo tests is `CARGO_BIN_EXE_bbt`, not an
 installed application binary.
 
+### Per-unit cache keys are platform-scoped
+
+Each unit cache key (`<unit>-dist/.bbt-build-key`) is a SHA-256 over:
+
+- `ffmpeg`: the locked `ffmpeg` section merged with the platform
+  `ffmpeg_override`, the platform `ffmpeg_dependencies`, and the platform block
+  of `toolchain/toolchain.lock.json`; the contents of `patches/ffmpeg*.patch`;
+  and the platform-effective portion of `scripts/toolchain/build_ffmpeg.sh`.
+  On Windows the Deckard build output binaries and `BUILD_INFO.txt` are also
+  hashed.
+- `atracdenc`: the locked `tools.atracdenc` and `tools.libsndfile` entries, plus
+  the platform-effective portion of `scripts/toolchain/build_atracdenc.sh`.
+- `aal`: the locked `tools.atracdenc-aal` entry, plus the platform-effective
+  portion of `scripts/toolchain/build_aal.py`.
+- `bbt`: `Cargo.lock`, `Cargo.toml`, the combined contents of `src/**`, and the
+  platform-effective portion of `scripts/toolchain/build_bbt.sh`.
+- `netmd` (Windows only): the locked `tools.libwdi` entry, the NetMD build
+  script, and the driver helper source.
+
+Build-recipe hashing is deliberately platform-scoped: `recipe_digest.py` hashes
+only the branches/blocks of each shared build script that actually execute on
+the requested platform (case branches and platform guards), with comments and
+blank lines excluded. The outcome:
+
+- A change confined to another platform's branch (for example a Windows-only
+  tweak to `build_ffmpeg.sh`) does not invalidate the macOS cache, and vice
+  versa.
+- A change to the platform's own branch — or to shared code that executes on it
+  (pins, patches, cmake flags, cargo recipe) — still invalidates the cache as
+  before.
+- Whole-script content is never dropped from the key; recipe hashing is not
+  bypassed.
+
+`scripts/build.sh --unit bbt` is the supported independent-rebuild workflow: it
+rebuilds and re-stages only the `bbt` unit (its key covers only `Cargo.*`,
+`src/**`, and the bbt build recipe) and leaves the compiled FFmpeg, atracdenc,
+and atracdenc-aal caches untouched. A later full `scripts/build.sh` run then
+assembles `dist/` from those previously compiled dependencies and runs the
+strict distribution validation before packaging.
+
 ### Windows Deckard shared FFmpeg layout
 
 On Windows, the FFmpeg unit reuses the completed Deckard MSVC build output
