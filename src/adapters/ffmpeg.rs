@@ -472,6 +472,7 @@ impl EncoderAdapter for FfmpegAdapter {
             "xvid",
             "avi_motion_jpeg",
             "mjpeg",
+            "amv",
             "vp8",
             "vp9",
             "av1",
@@ -1155,6 +1156,16 @@ mod tests {
     }
 
     #[test]
+    fn is_codec_available_gates_amv_on_runtime_encoder_detection() {
+        let mut adapter = FfmpegAdapter::for_testing(false);
+        assert!(adapter.is_codec_available("amv"));
+        assert_eq!(codec_to_ffmpeg("amv").unwrap(), "amv");
+
+        adapter.available_encoders.remove("amv");
+        assert!(!adapter.is_codec_available("amv"));
+    }
+
+    #[test]
     fn vorbis_prefers_libvorbis_and_falls_back_to_native_vorbis() {
         let preferred = FfmpegAdapter::for_testing(false);
         assert!(preferred.is_codec_available("vorbis"));
@@ -1174,6 +1185,21 @@ Encoders:\n V..... = Video\n A..... = Audio\n -------\n V....D libx264          
         assert!(names.contains("libx264"));
         assert!(names.contains("aac"));
         assert!(!names.contains("Video"));
+    }
+
+    #[test]
+    fn encoders_list_names_parses_amv_video_and_audio_encoders() {
+        let sample = "\
+Encoders:
+ V..... = Video
+ A..... = Audio
+ -------
+ V....D amv                  AMV Video
+ A....D adpcm_ima_amv        ADPCM IMA AMV
+";
+        let names = encoders_list_names(sample);
+        assert!(names.contains("amv"));
+        assert!(names.contains("adpcm_ima_amv"));
     }
 
     #[test]
@@ -1582,6 +1608,7 @@ fn all_mapped_encoder_names() -> HashSet<String> {
         "mpeg2video",
         "libxvid",
         "mjpeg",
+        "amv",
         "libvpx",
         "libvpx-vp9",
         "libaom-av1",
@@ -1642,6 +1669,7 @@ fn codec_to_ffmpeg(codec: &str) -> Result<&'static str, AdapterError> {
         "mpeg2" => Ok("mpeg2video"),
         "xvid" => Ok("libxvid"),
         "avi_motion_jpeg" | "mjpeg" => Ok("mjpeg"),
+        "amv" => Ok("amv"),
         "vp8" => Ok("libvpx"),
         "vp9" => Ok("libvpx-vp9"),
         "av1" => Ok("libaom-av1"),

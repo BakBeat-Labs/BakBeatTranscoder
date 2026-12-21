@@ -275,6 +275,16 @@ mod tests {
     }
 
     #[test]
+    fn amv_target_permitted_when_ffmpeg_has_amv() {
+        let capabilities = capabilities_with_ffmpeg(true);
+        let mut job = gpx_mt861b_job();
+        job.params.video_codec = Some("amv".to_string());
+        job.params.container = "amv".to_string();
+        job.params.extension = "amv".to_string();
+        assert!(capabilities.validate_plan(&[job]).is_ok());
+    }
+
+    #[test]
     fn xvid_target_blocked_when_ffmpeg_missing_entirely() {
         let capabilities = ResolvedCapabilities {
             adapters: HashMap::new(),

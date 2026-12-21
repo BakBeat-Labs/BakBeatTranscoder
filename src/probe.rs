@@ -728,7 +728,47 @@ pub fn probe_video_file(path: &Path) -> Result<VideoInfo> {
     }
 
     let json = run_ffprobe_json(path)?;
-    parse_ffprobe_video(path, &json)
+    let mut info = parse_ffprobe_video(path, &json)?;
+    if info.duration_secs.is_none() {
+        info.duration_secs = ffprobe_video_duration_from_packets(path);
+    }
+    Ok(info)
+}
+
+/// Some containers (notably AMV) omit format/stream duration metadata.
+/// Fall back to packet count and the video stream frame rate so measured
+/// verification can still check output duration.
+fn ffprobe_video_duration_from_packets(path: &Path) -> Option<f64> {
+    let ffprobe = binaries::find_ffprobe()?;
+    let output = Command::new(&ffprobe)
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-count_packets",
+            "-show_entries",
+            "stream=nb_read_packets,avg_frame_rate,r_frame_rate",
+            "-of",
+            "json",
+        ])
+        .arg(path)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+    let stream = json["streams"].as_array()?.first()?;
+    let packets = stream["nb_read_packets"]
+        .as_u64()
+        .or_else(|| stream["nb_read_packets"].as_str()?.parse::<u64>().ok())?;
+    let frame_rate = parse_frame_rate(stream["avg_frame_rate"].as_str())
+        .filter(|rate| *rate > 0.0)
+        .or_else(|| parse_frame_rate(stream["r_frame_rate"].as_str()))
+        .filter(|rate| *rate > 0.0)?;
+    let duration = packets as f64 / f64::from(frame_rate);
+    (duration.is_finite() && duration > 0.0).then_some(duration)
 }
 
 /// Explicit ASF/WMA inspection.
@@ -1068,7 +1108,7 @@ fn parse_frame_rate(s: Option<&str>) -> Option<f32> {
 fn is_video_extension(path: &Path) -> bool {
     const VIDEO_EXTS: &[&str] = &[
         "mp4", "m4v", "mov", "avi", "mkv", "wmv", "flv", "webm", "mpeg", "mpg", "m2v", "ts", "mts",
-        "m2ts", "3gp", "3g2", "ogv", "vob", "f4v",
+        "m2ts", "3gp", "3g2", "ogv", "vob", "f4v", "amv",
     ];
     path.extension()
         .and_then(|e| e.to_str())
@@ -1407,6 +1447,12 @@ mod tests {
         assert_eq!(video.bit_depth, None);
         assert_eq!(video.sample_aspect_ratio, None);
         assert_eq!(video.display_aspect_ratio, None);
+    }
+
+    #[test]
+    fn amv_extension_routes_to_video_probe() {
+        assert!(is_video_extension(Path::new("output.amv")));
+        assert!(is_video_extension(Path::new("OUTPUT.AMV")));
     }
 
     #[test]

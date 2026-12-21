@@ -779,7 +779,7 @@ fn container_matches(container: &str, extension: &str, actual: &str) -> bool {
             actual == "ogg"
         }
         ("aiff", _) | ("aif", _) | (_, "aiff") | (_, "aif") => actual == "aiff",
-        ("avi", _) | (_, "avi") => actual == "avi",
+        ("avi", _) | (_, "avi") | ("amv", _) | (_, "amv") => actual == "avi",
         ("mkv", _) | ("webm", _) | ("matroska", _) | (_, "mkv") | (_, "webm") => {
             actual == "matroska"
         }
@@ -1171,6 +1171,9 @@ mod tests {
 
     #[test]
     fn aliases_are_explicit_and_not_broad_fallbacks() {
+        assert!(container_matches("amv", "amv", "avi"));
+        assert!(!container_matches("amv", "amv", "mp4"));
+
         let wma = node("wma", "asf", "wma");
         let wma_actual = artifact("wmav2", "asf", None);
         assert!(matches!(
