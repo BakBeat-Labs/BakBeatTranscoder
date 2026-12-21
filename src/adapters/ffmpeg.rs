@@ -166,6 +166,12 @@ impl FfmpegAdapter {
         if p.media_type == MediaType::Video {
             if let Some(vcodec) = &p.video_codec {
                 args.extend(["-c:v:0".into(), codec_to_ffmpeg(vcodec)?.into()]);
+                if vcodec.eq_ignore_ascii_case("amv") {
+                    // AMV encodes heights that are not multiples of 16 (for
+                    // example 160x120) only when FFmpeg's experimental
+                    // strictness override is enabled.
+                    args.extend(["-strict".into(), "-1".into()]);
+                }
                 if h264_bitstream_needs_legacy_sei_strip(vcodec) {
                     args.extend(["-bsf:v:0".into(), "filter_units=remove_types=6".into()]);
                 }
@@ -1019,6 +1025,35 @@ mod tests {
         assert_eq!(windows_containing(&args, "-b:a"), Some("64k"));
         assert_eq!(windows_containing(&args, "-ar"), Some("44100"));
         assert_eq!(windows_containing(&args, "-ac"), Some("2"));
+    }
+
+    #[test]
+    fn amv_target_sets_strict_override_for_non_multiple_of_16_height() {
+        let adapter = FfmpegAdapter::for_testing(true);
+        let mut node = gpx_mt861b_video_node();
+        node.output_path = "/tmp/out.amv".into();
+        node.params.container = "amv".to_string();
+        node.params.extension = "amv".to_string();
+        node.params.audio_codec = "adpcm_ima_amv".to_string();
+        node.params.video_codec = Some("amv".to_string());
+        node.params.video_bitrate_kbps = Some(128);
+        node.params.width = Some(160);
+        node.params.height = Some(120);
+        node.params.frame_rate = Some(15.0);
+        node.params.pixel_format = Some("yuvj420p".to_string());
+
+        let args = adapter.build_args(&node).unwrap();
+        assert_eq!(windows_containing(&args, "-c:v:0"), Some("amv"));
+        assert_eq!(windows_containing(&args, "-strict"), Some("-1"));
+        assert_eq!(
+            windows_containing(&args, "-filter:v:0"),
+            Some("scale=160:120")
+        );
+
+        let mut non_amv = node.clone();
+        non_amv.params.video_codec = Some("mpeg4".to_string());
+        let non_amv_args = adapter.build_args(&non_amv).unwrap();
+        assert_eq!(windows_containing(&non_amv_args, "-strict"), None);
     }
 
     #[test]

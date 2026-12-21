@@ -132,7 +132,7 @@ fn amv_transcode_uses_bundled_encoder_and_verifies() {
             "--width",
             "160",
             "--height",
-            "128",
+            "120",
             "--frame-rate",
             "15",
             "--pixel-format",
@@ -192,7 +192,7 @@ fn amv_transcode_uses_bundled_encoder_and_verifies() {
         .expect("video stream");
     assert_eq!(video["codec_name"], "amv");
     assert_eq!(video["width"], 160);
-    assert_eq!(video["height"], 128);
+    assert_eq!(video["height"], 120);
     assert_eq!(video["pix_fmt"], "yuvj420p");
     let audio = streams
         .iter()
