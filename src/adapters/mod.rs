@@ -118,7 +118,10 @@ pub trait EncoderAdapter: Send + Sync {
 
 /// Measure an artifact without a fallback. Verification uses this path so an
 /// unreadable required artifact cannot be mistaken for a successful one.
-pub(crate) fn measure_artifact(path: &std::path::Path) -> Result<ArtifactInfo, AdapterError> {
+pub(crate) fn measure_artifact(
+    path: &std::path::Path,
+    exact_adts_duration: bool,
+) -> Result<ArtifactInfo, AdapterError> {
     let size_bytes = std::fs::metadata(path)?.len();
     if size_bytes == 0 {
         return Err(AdapterError::EncodeFailed {
@@ -127,10 +130,11 @@ pub(crate) fn measure_artifact(path: &std::path::Path) -> Result<ArtifactInfo, A
         });
     }
 
-    let info = crate::probe::probe_media(path).map_err(|error| AdapterError::DecodeFailed {
-        path: path.to_path_buf(),
-        stderr: error.to_string(),
-    })?;
+    let info = crate::probe::probe_artifact_media(path, exact_adts_duration)
+        .map_err(|error| AdapterError::DecodeFailed {
+            path: path.to_path_buf(),
+            stderr: error.to_string(),
+        })?;
     Ok(artifact_info_from_media(path, size_bytes, &info))
 }
 

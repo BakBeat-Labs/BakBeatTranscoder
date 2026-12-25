@@ -896,7 +896,7 @@ fn expand_inputs(inputs: &[PathBuf]) -> Result<Vec<PathBuf>> {
     const MEDIA_EXTENSIONS: &[&str] = &[
         "mp3", "flac", "m4a", "m4b", "aac", "ogg", "opus", "wav", "aiff", "aif", "wma", "ape",
         "wv", "mka", "mp2", "mp1", "mp4", "m4v", "mov", "avi", "mkv", "webm", "wmv", "mpg", "mpeg",
-        "3gp", "3g2",
+        "3gp", "3g2", "dsf", "dff",
     ];
 
     let mut files = Vec::new();

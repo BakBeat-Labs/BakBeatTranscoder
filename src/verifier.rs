@@ -430,7 +430,7 @@ pub(crate) fn validate_artifact_path(
         return Ok(unmeasured_artifact(path, meta.len()));
     }
 
-    let artifact = match measure_artifact(path) {
+    let artifact = match measure_artifact(path, node.params.dsd_conversion.is_some()) {
         Ok(artifact) => artifact,
         Err(error) => {
             return Err(VerificationStatus::Unreadable {
@@ -691,7 +691,15 @@ fn compare_measured_artifact(
             };
         };
         let actual_secs = actual_ms as f64 / 1000.0;
-        let tolerance = duration_tolerance_secs(expected_secs);
+        let tolerance = if params.dsd_conversion.is_some() {
+            match params.audio_codec.as_str() {
+                // Allow for encoder delay and the final partial frame.
+                "aac" | "mp3" => 3_456.0 / f64::from(params.sample_rate_hz) + 0.002,
+                _ => 0.002,
+            }
+        } else {
+            duration_tolerance_secs(expected_secs)
+        };
         if (actual_secs - expected_secs).abs() > tolerance {
             return VerificationStatus::DurationMismatch {
                 expected_secs,
@@ -766,7 +774,7 @@ fn container_matches(container: &str, extension: &str, actual: &str) -> bool {
     match (container.as_str(), extension.as_str()) {
         ("flac", _) => actual == "flac",
         ("mp3", _) => actual == "mp3",
-        ("aac", _) => actual == "aac",
+        ("aac" | "adts", _) => actual == "aac",
         ("wma", _) | ("asf", _) | (_, "wma") | (_, "asf") => actual == "asf",
         ("wav", _)
         | ("pcm_s16le", _)
@@ -945,6 +953,7 @@ mod tests {
                 sample_rate_hz: 44100,
                 channels: 2,
                 audio_bit_depth: None,
+                dsd_conversion: None,
                 preserve_artwork: true,
                 video_codec: None,
                 video_bitrate_kbps: None,

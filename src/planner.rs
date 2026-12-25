@@ -21,7 +21,7 @@ use crate::gapless;
 use crate::graph::{
     EncodeParams, ExecutionGraph, ExecutionNode, GaplessTrim, MediaType, SourceFingerprint,
 };
-use crate::probe::{probe_media, AudioInfo, MediaInfo};
+use crate::probe::{inspect_media, AudioInfo, MediaInfo};
 use crate::spec::TranscodeSpec;
 
 /// A planned job before adapter assignment. Holds resolved params but no adapter yet.
@@ -70,7 +70,7 @@ pub fn build_plan(
 
     for (idx, input_path) in inputs.iter().enumerate() {
         let probe_start = std::time::Instant::now();
-        let source_info = probe_media(input_path)?;
+        let source_info = inspect_media(input_path)?;
         let elapsed_ms = probe_start.elapsed().as_millis() as u64;
 
         on_probed(idx + 1, total, input_path, elapsed_ms);
@@ -164,6 +164,10 @@ fn resolve_output_path(
 /// Every field in `EncodeParams` is explicit after this — no Nones where a
 /// concrete value is needed for deterministic encoding.
 fn resolve_params(source: &MediaInfo, spec: &TranscodeSpec) -> Result<EncodeParams> {
+    let dsd_conversion = match source {
+        MediaInfo::Audio(audio) if audio.dsd.is_some() => Some(resolve_dsd(audio, spec)?),
+        _ => None,
+    };
     // Pull source audio params
     let (src_sample_rate, src_channels, has_audio) = match source {
         MediaInfo::Audio(a) => (a.sample_rate_hz, a.channels, true),
@@ -183,7 +187,14 @@ fn resolve_params(source: &MediaInfo, spec: &TranscodeSpec) -> Result<EncodePara
     let sample_rate_hz = match spec
         .sample_rate_hz
         .or(src_sample_rate.filter(|&rate| rate > 0))
-    {
+        .or_else(|| {
+            dsd_conversion
+                .as_ref()
+                .map(|_| match spec.audio_codec.as_str() {
+                    "aac" | "mp3" => 44_100,
+                    _ => 88_200,
+                })
+        }) {
         Some(rate) => rate,
         None if has_audio
             && (matches!(spec.audio_codec.as_str(), "flac" | "alac" | "wav")
@@ -203,7 +214,37 @@ fn resolve_params(source: &MediaInfo, spec: &TranscodeSpec) -> Result<EncodePara
         );
     }
 
-    if let Some(bits) = spec.audio_bit_depth {
+    if dsd_conversion.is_some()
+        && spec.audio_codec == "aac"
+        && !matches!(
+            sample_rate_hz,
+            7350 | 8000
+                | 11025
+                | 12000
+                | 16000
+                | 22050
+                | 24000
+                | 32000
+                | 44100
+                | 48000
+                | 64000
+                | 88200
+                | 96000
+        )
+    {
+        anyhow::bail!("AAC cannot encode at {sample_rate_hz} Hz");
+    }
+
+    let audio_bit_depth = spec.audio_bit_depth.or_else(|| {
+        dsd_conversion.as_ref()?;
+        match spec.audio_codec.as_str() {
+            "flac" | "alac" | "pcm_s24le" => Some(24),
+            "wav" | "pcm_s16le" => Some(16),
+            "pcm_s32le" => Some(32),
+            _ => None,
+        }
+    });
+    if let Some(bits) = audio_bit_depth {
         crate::graph::sample_format_for_audio_bit_depth(&spec.audio_codec, bits)
             .map_err(|reason| anyhow::anyhow!(reason))?;
     }
@@ -259,7 +300,8 @@ fn resolve_params(source: &MediaInfo, spec: &TranscodeSpec) -> Result<EncodePara
         audio_profile,
         sample_rate_hz,
         channels,
-        audio_bit_depth: spec.audio_bit_depth,
+        audio_bit_depth,
+        dsd_conversion,
         video_codec: spec.video_codec.clone(),
         video_bitrate_kbps: spec.video_bitrate_kbps,
         width: spec.width.or(src_width),
@@ -277,6 +319,64 @@ fn resolve_params(source: &MediaInfo, spec: &TranscodeSpec) -> Result<EncodePara
         gapless_trim,
         aac_priming: spec.aac_priming,
         extra: BTreeMap::new(),
+    })
+}
+
+fn resolve_dsd(audio: &AudioInfo, spec: &TranscodeSpec) -> Result<crate::graph::DsdConversion> {
+    let supported_target = matches!(
+        (spec.audio_codec.as_str(), spec.container.as_str()),
+        ("flac", "flac")
+            | ("alac", "m4a" | "mp4" | "mov" | "ipod")
+            | (
+                "wav" | "pcm_s16le" | "pcm_s24le" | "pcm_s32le" | "pcm_f32le",
+                "wav"
+            )
+            | ("mp3", "mp3")
+            | ("aac", "m4a" | "mp4" | "mov" | "ipod" | "aac" | "adts")
+    );
+    if spec.media_type != crate::graph::MediaType::Audio
+        || !supported_target
+        || spec.aac_priming.is_some()
+        || spec.extension.eq_ignore_ascii_case("m4b")
+    {
+        anyhow::bail!(
+            "DSD conversion supports FLAC, ALAC, WAV, MP3 and standard AAC audio outputs"
+        );
+    }
+
+    let source_channels = audio
+        .channels
+        .filter(|&channels| channels > 0)
+        .ok_or_else(|| anyhow::anyhow!("DSD input has no valid channel count"))?;
+    if audio.codec == "dst" && source_channels > 6 {
+        anyhow::bail!("the DST decoder supports at most six source channels");
+    }
+    let declared_layout = audio
+        .dsd
+        .as_ref()
+        .and_then(|dsd| dsd.channel_layout.as_deref());
+    let source_layout = match source_channels {
+        1 => "mono",
+        2 => "stereo",
+        _ => declared_layout.ok_or_else(|| {
+            anyhow::anyhow!("DSD multichannel input has no recognized speaker layout")
+        })?,
+    };
+    let channels = spec.channels.unwrap_or(source_channels);
+    if spec.audio_codec == "mp3" && channels > 2 {
+        anyhow::bail!("MP3 supports mono or stereo only; specify --channels 2 to downmix");
+    }
+    let output_layout = match channels {
+        count if count == source_channels => source_layout,
+        1 if source_channels > 1 => "mono",
+        2 if source_channels > 2 => "stereo",
+        _ => anyhow::bail!(
+            "DSD conversion can preserve the source layout or downmix to mono or stereo"
+        ),
+    };
+    Ok(crate::graph::DsdConversion {
+        decoder: audio.codec.clone(),
+        output_layout: output_layout.to_owned(),
     })
 }
 

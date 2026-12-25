@@ -226,6 +226,7 @@ mod tests {
                 sample_rate_hz: 44100,
                 channels: 2,
                 audio_bit_depth: None,
+                dsd_conversion: None,
                 preserve_artwork: true,
                 video_codec: Some("xvid".to_string()),
                 video_bitrate_kbps: Some(256),

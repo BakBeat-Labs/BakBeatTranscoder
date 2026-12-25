@@ -680,11 +680,11 @@ if [[ "$validate" -eq 1 ]]; then
   if [[ "$host_os" == "windows" ]]; then
     # The Deckard production FFmpeg is intentionally built without lavfi and
     # test source filters (sine/testsrc/aevalsrc/noise). Run the unit test suite
-    # (excluding the one unit test that generates an AAC fixture via lavfi);
-    # end-to-end media verification is performed by the packaged smoke test
-    # below using the bundled executables and DLLs.
+    # (excluding the one unit test that generates an AAC fixture via lavfi),
+    # and the DSD integration tests, which generate fixtures without lavfi.
     cargo test --locked --bin bbt -- --nocapture \
       --skip probe::tests::verify_rejects_native_ffmpeg_aac_priming
+    cargo test --locked --test dsd_transcode
   else
     cargo test --locked -- --nocapture
   fi

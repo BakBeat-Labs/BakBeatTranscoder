@@ -161,6 +161,8 @@ pub struct DsdInfo {
     /// One-bit samples per channel per second.
     pub sample_rate_hz: u32,
     pub compression: DsdCompression,
+    #[serde(skip)]
+    pub channel_layout: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -443,12 +445,19 @@ pub fn inspect_media(path: &Path) -> Result<MediaInfo> {
     probe_media_with_dsd(path, true)
 }
 
+pub fn probe_artifact_media(path: &Path, exact_adts_duration: bool) -> Result<MediaInfo> {
+    if exact_adts_duration && detect_container(path) == Some("aac") {
+        return probe_audio_file_native(path, Some("aac"), true).map(MediaInfo::Audio);
+    }
+    probe_media(path)
+}
+
 fn probe_media_with_dsd(path: &Path, inspect_dsd: bool) -> Result<MediaInfo> {
     let detected = detect_container(path);
 
     if let Some(container @ ("dsf" | "dsdiff")) = detected {
         if !inspect_dsd {
-            return Err(anyhow!("DSD input is supported only by media inspection"));
+            return Err(anyhow!("DSD input is unsupported for this operation"));
         }
         let json = run_ffprobe_json_with_options(
             path,
@@ -573,12 +582,13 @@ fn is_adts_sync(header: &[u8]) -> bool {
 // ── Audio probing (Symphonia) ─────────────────────────────────────────────────
 
 pub fn probe_audio_file(path: &Path) -> Result<AudioInfo> {
-    probe_audio_file_native(path, detect_container(path))
+    probe_audio_file_native(path, detect_container(path), false)
 }
 
 fn probe_audio_file_native(
     path: &Path,
     detected_container: Option<&'static str>,
+    measure_adts_duration: bool,
 ) -> Result<AudioInfo> {
     if !path.exists() {
         return Err(anyhow!("file not found: {}", path.display()));
@@ -709,6 +719,23 @@ fn probe_audio_file_native(
                 let scale = u128::from(base.denom);
                 u64::try_from((samples + scale / 2) / scale).ok()
             });
+    }
+    if measure_adts_duration {
+        // The ADTS reader extrapolates from early packet sizes. Encoder delay
+        // and VBR make that estimate unsuitable for artifact verification.
+        let mut samples = 0;
+        loop {
+            match probed.format.next_packet() {
+                Ok(packet) => samples += packet.dur(),
+                Err(symphonia::core::errors::Error::IoError(error))
+                    if error.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                Err(error) => return Err(error).context("measuring ADTS audio duration"),
+            }
+        }
+        n_frames = Some(samples);
+        duration_secs = sample_rate_hz
+            .filter(|&rate| rate > 0)
+            .map(|rate| samples as f64 / f64::from(rate));
     }
     let bitrate_kbps = duration_secs
         .filter(|&d| d > 0.0)
@@ -1152,6 +1179,10 @@ fn parse_ffprobe_dsd(path: &Path, container: &str, json: &serde_json::Value) -> 
     audio.dsd = Some(DsdInfo {
         sample_rate_hz,
         compression,
+        channel_layout: stream["channel_layout"]
+            .as_str()
+            .filter(|layout| !layout.is_empty() && *layout != "unknown")
+            .map(str::to_owned),
     });
     Ok(audio)
 }
@@ -1161,6 +1192,15 @@ fn ffprobe_streams(json: &serde_json::Value) -> Result<&[serde_json::Value]> {
         .as_array()
         .map(Vec::as_slice)
         .ok_or_else(|| anyhow!("ffprobe output has no streams array"))
+}
+
+pub fn probe_audio_channel_layout(path: &Path) -> Result<Option<String>> {
+    let json = run_ffprobe_json(path)?;
+    Ok(
+        first_audio_stream(path, ffprobe_streams(&json)?)?["channel_layout"]
+            .as_str()
+            .map(str::to_owned),
+    )
 }
 
 fn ffprobe_container(fmt: &serde_json::Value) -> String {

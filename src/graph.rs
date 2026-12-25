@@ -136,6 +136,9 @@ pub struct EncodeParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_bit_depth: Option<u32>,
 
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dsd_conversion: Option<DsdConversion>,
+
     /// For audio outputs, whether to copy embedded cover art/attached pictures.
     /// Defaults true so older serialized graphs preserve the previous behavior.
     #[serde(default = "default_preserve_artwork")]
@@ -278,6 +281,12 @@ pub(crate) fn sample_format_for_audio_bit_depth(
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DsdConversion {
+    pub decoder: String,
+    pub output_layout: String,
+}
+
 pub(crate) fn mp3_sample_rate_supported(rate: u32) -> bool {
     matches!(
         rate,
@@ -356,6 +365,7 @@ mod tests {
             sample_rate_hz: 44100,
             channels: 2,
             audio_bit_depth: None,
+            dsd_conversion: None,
             preserve_artwork: true,
             video_codec: None,
             video_bitrate_kbps: None,

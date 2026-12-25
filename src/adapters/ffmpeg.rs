@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use tracing::{debug, trace};
 
-use crate::adapters::{ensure_parent, probe_output, ArtifactInfo, EncoderAdapter};
+use crate::adapters::{ensure_parent, measure_artifact, probe_output, ArtifactInfo, EncoderAdapter};
 use crate::binaries;
 use crate::codec_profile;
 use crate::error::AdapterError;
@@ -95,6 +95,9 @@ impl FfmpegAdapter {
         let mut args: Vec<String> = Vec::new();
 
         args.push("-y".into());
+        if let Some(dsd) = &p.dsd_conversion {
+            args.extend(["-xerror".into(), "-c:a".into(), dsd.decoder.clone()]);
+        }
         if let Some(hwaccel) = &p.hwaccel {
             args.extend(["-hwaccel".into(), hwaccel.clone()]);
         }
@@ -133,10 +136,19 @@ impl FfmpegAdapter {
 
             // ASF/WMA support for embedded artwork is inconsistent across old
             // players and can make ffmpeg reject otherwise valid transcodes.
-            if p.preserve_artwork && p.audio_codec != "wma" {
+            let dsd_artwork_supported = p.dsd_conversion.is_none()
+                || matches!(
+                    p.container.as_str(),
+                    "flac" | "mp3" | "m4a" | "mp4" | "mov" | "ipod"
+                );
+            if p.preserve_artwork && p.audio_codec != "wma" && dsd_artwork_supported {
                 args.extend([
                     "-map".into(),
-                    "0:v?".into(),
+                    if p.dsd_conversion.is_some() {
+                        "0:v:disp:attached_pic?".into()
+                    } else {
+                        "0:v?".into()
+                    },
                     "-c:v".into(),
                     "copy".into(),
                     "-disposition:v:0".into(),
@@ -154,6 +166,9 @@ impl FfmpegAdapter {
         }
 
         args.extend(["-map_metadata".into(), "0".into()]);
+        if p.dsd_conversion.is_some() {
+            args.extend(["-map_metadata".into(), "0:s:a:0".into()]);
+        }
 
         // ID3v2.3 is the most broadly compatible tag version for legacy MSC
         // device players; ffmpeg defaults to 2.4 which some older firmwares
@@ -264,6 +279,26 @@ impl FfmpegAdapter {
             args.extend(["-sample_fmt".into(), sample_format.into()]);
         }
 
+        if let Some(dsd) = &p.dsd_conversion {
+            // Keep the DSD decoder's float samples through low-pass resampling
+            // and any layout-aware remix. Cap the transition at 24 kHz for
+            // high-rate PCM, where the decoder can pass ultrasonic DSD noise.
+            let cutoff = (48_000.0 / f64::from(p.sample_rate_hz)).min(0.95);
+            let mut filters = format!(
+                "aresample={}:osf=fltp:tsf=fltp:ochl={}:flags=res:filter_size=128:cutoff={cutoff:.8}:rematrix_maxval=1",
+                p.sample_rate_hz, dsd.output_layout
+            );
+            if let Some(bits) = p.audio_bit_depth {
+                let format = crate::graph::sample_format_for_audio_bit_depth(&p.audio_codec, bits)
+                    .map_err(AdapterError::UnsupportedCodec)?;
+                filters.push_str(&format!(
+                    ",aresample=osf={format}:dither_method=triangular:output_sample_bits={bits}"
+                ));
+            }
+            args.extend(["-af".into(), filters]);
+            args.extend(["-ch_layout".into(), dsd.output_layout.clone()]);
+        }
+
         if let Some(block_size) = p.audio_block_size {
             args.extend(["-block_size".into(), block_size.to_string()]);
         }
@@ -308,6 +343,18 @@ impl FfmpegAdapter {
             args.extend(["-f".into(), ipod_mux_name(p).into()]);
             if let Some(movflags) = &p.movflags {
                 args.extend(["-movflags".into(), movflags.clone()]);
+            }
+        } else if p.dsd_conversion.is_some() {
+            let muxer = match p.container.as_str() {
+                "aac" => "adts",
+                "m4a" => "ipod",
+                other => other,
+            };
+            args.extend(["-f".into(), muxer.into()]);
+            if uses_movie_timescale(muxer) {
+                if let Some(movflags) = &p.movflags {
+                    args.extend(["-movflags".into(), movflags.clone()]);
+                }
             }
         }
 
@@ -560,6 +607,34 @@ impl FfmpegAdapter {
             self.run_ffmpeg(&args, &node.input_path)?;
         }
 
+        if let Some(dsd) = node
+            .params
+            .dsd_conversion
+            .as_ref()
+            .filter(|_| node.params.channels > 2)
+        {
+            let layout =
+                crate::probe::probe_audio_channel_layout(&node.output_path).map_err(|error| {
+                    AdapterError::EncodeFailed {
+                        path: node.output_path.clone(),
+                        stderr: format!("cannot verify DSD output speaker layout: {error}"),
+                    }
+                })?;
+            if layout.as_deref() != Some(dsd.output_layout.as_str()) {
+                return Err(AdapterError::EncodeFailed {
+                    path: node.output_path.clone(),
+                    stderr: format!(
+                        "expected DSD output layout {}, found {}",
+                        dsd.output_layout,
+                        layout.as_deref().unwrap_or("unknown")
+                    ),
+                });
+            }
+        }
+
+        if node.params.dsd_conversion.is_some() {
+            return measure_artifact(&node.output_path, true);
+        }
         probe_output(&node.output_path)
     }
 }
@@ -860,6 +935,7 @@ mod tests {
                 sample_rate_hz: 44100,
                 channels: 2,
                 audio_bit_depth: None,
+                dsd_conversion: None,
                 preserve_artwork,
                 video_codec: None,
                 video_bitrate_kbps: None,
@@ -905,6 +981,7 @@ mod tests {
                 sample_rate_hz: 44100,
                 channels: 2,
                 audio_bit_depth: None,
+                dsd_conversion: None,
                 preserve_artwork: true,
                 video_codec: Some("xvid".to_string()),
                 video_bitrate_kbps: Some(256),

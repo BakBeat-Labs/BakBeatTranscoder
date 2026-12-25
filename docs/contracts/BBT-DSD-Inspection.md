@@ -30,4 +30,4 @@ BakBeat and BakBeat Sync can use `bbt --json probe <file>` for DSF and DSDIFF (`
 
 Probe seekable local files for header-based inspection. The DSD path disables ffprobe’s stream analysis and skips the audio payload by seeking. Headers, tags and embedded artwork are read, and ordinary I/O buffering can include some audio bytes. The operation does not validate the full audio stream. The DSD contract describes inspection only.
 
-See the [audio inspection contract](BBT-Audio-Inspection.md) for bitrate scope and provenance.
+See the [audio inspection contract](BBT-Audio-Inspection.md) for bitrate scope and provenance, and the [DSD conversion contract](BBT-DSD-Conversion.md) for conversion settings and bundle requirements.
