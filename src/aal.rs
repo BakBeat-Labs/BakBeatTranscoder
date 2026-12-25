@@ -121,6 +121,7 @@ pub fn requested_profile(
 pub struct AalFile {
     pub profile: &'static Profile,
     pub sample_frames: u64,
+    pub payload_bytes: u64,
 }
 
 /// Identify an AAL file by content.
@@ -189,6 +190,7 @@ pub fn inspect(path: &Path) -> Result<Option<AalFile>> {
     // Walk the packets so truncation and trailing data are caught.
     let length = reader.get_ref().metadata()?.len();
     let mut position = offset + 96;
+    let mut payload_bytes = 0;
     for ordinal in 0..packets {
         let mut block = [0_u8; 24];
         reader
@@ -204,6 +206,7 @@ pub fn inspect(path: &Path) -> Result<Option<AalFile>> {
             return Err(invalid("bad packet framing"));
         }
         position += 24 + size;
+        payload_bytes += size;
         if position > length {
             return Err(invalid("truncated packet"));
         }
@@ -216,6 +219,7 @@ pub fn inspect(path: &Path) -> Result<Option<AalFile>> {
     Ok(Some(AalFile {
         profile,
         sample_frames,
+        payload_bytes,
     }))
 }
 

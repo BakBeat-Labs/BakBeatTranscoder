@@ -78,8 +78,9 @@ MP4 inspection maps AAC Audio Object Types to `LC`, `HE-AAC`, `HE-AACv2`,
 - **Video bitrate**: ffprobe stream `bit_rate`, converted to kbps. This is an
   observed stream/container average, not an encoder target and not a
   whole-file delivery ceiling.
-- **Audio bitrate**: ffprobe stream bitrate, or the existing measured audio
-  bitrate path for audio probes.
+- **Audio bitrate** uses the legacy `bitrate_kbps` projection. The optional
+  `audio_bitrates` object carries scoped rates in bits per second with their
+  provenance. See the [audio inspection contract](BBT-Audio-Inspection.md).
 
 ## Manifest contract
 

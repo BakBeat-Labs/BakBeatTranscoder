@@ -67,8 +67,10 @@ pub struct AudioInfo {
     /// Used for gapless trim calculations when iTunSMPB total_pcm_samples is absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub n_frames: Option<u64>,
-    /// Approximate bitrate in kbps estimated from file size and duration
+    /// Legacy bitrate projection in kbps. See the audio inspection contract.
     pub bitrate_kbps: Option<u32>,
+    #[serde(default, skip_serializing_if = "AudioBitrates::is_empty")]
+    pub audio_bitrates: AudioBitrates,
     /// Whether the source carries an embedded picture (cover art, FLAC PICTURE
     /// block, MP4 covr / attached_pic, ID3 APIC). Used to decide whether the
     /// transcode graph needs to preserve a video/image stream.
@@ -83,6 +85,75 @@ pub struct AudioInfo {
     #[serde(default)]
     pub has_chapters: bool,
     pub tags: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AudioBitrates {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub encoded_audio: Option<AudioRate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub whole_file_average: Option<AudioRate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uncompressed_audio: Option<AudioRate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nominal_core: Option<AudioRate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<BitrateMode>,
+}
+
+impl AudioBitrates {
+    fn is_empty(&self) -> bool {
+        self.encoded_audio.is_none()
+            && self.whole_file_average.is_none()
+            && self.uncompressed_audio.is_none()
+            && self.nominal_core.is_none()
+            && self.mode.is_none()
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct AudioRate {
+    pub bps: u64,
+    pub source: AudioRateSource,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioRateSource {
+    SampleGeometry,
+    FileSizeAndDuration,
+    PayloadSizeAndDuration,
+    CodecDeclaredAverage,
+    NominalCoreProfile,
+    FfprobeStream,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BitrateMode {
+    Constant,
+}
+
+fn sample_throughput(
+    rate: Option<u32>,
+    channels: Option<u8>,
+    bits: Option<u32>,
+) -> Option<AudioRate> {
+    let bps = u64::from(rate?)
+        .checked_mul(u64::from(channels?))?
+        .checked_mul(u64::from(bits?))?;
+    (bps > 0).then_some(AudioRate {
+        bps,
+        source: AudioRateSource::SampleGeometry,
+    })
+}
+
+fn average_rate(bytes: u64, duration: f64, source: AudioRateSource) -> Option<AudioRate> {
+    let bps = (bytes as f64 * 8.0 / duration).round();
+    (bps.is_finite() && bps >= 1.0 && bps < u64::MAX as f64).then_some(AudioRate {
+        bps: bps as u64,
+        source,
+    })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -165,6 +236,8 @@ pub struct AudioStream {
     pub sample_rate_hz: Option<u32>,
     pub channels: Option<u8>,
     pub bitrate_kbps: Option<u32>,
+    #[serde(default, skip_serializing_if = "AudioBitrates::is_empty")]
+    pub audio_bitrates: AudioBitrates,
 }
 
 // ── MediaInfo helpers ─────────────────────────────────────────────────────────
@@ -589,9 +662,10 @@ fn probe_audio_file_native(
         .to_lowercase();
 
     let mut profile = None;
+    let mut declared_average_bps = None;
     let mut priming_samples = None;
     let mut has_chapters = false;
-    if mp4_aac::is_iso_bmff_audio_ext(&container) {
+    if detected_container == Some("mp4") || mp4_aac::is_iso_bmff_audio_ext(&container) {
         match mp4_aac::inspect_mp4(path, track_index) {
             Ok(mp4) if mp4.parsed => {
                 profile = mp4.profile;
@@ -602,10 +676,14 @@ fn probe_audio_file_native(
                 if let Some(alac) = mp4.alac {
                     // Symphonia may not identify ALAC when the cookie is in a wave box.
                     codec = "alac";
+                    declared_average_bps = alac.average_bps;
                     sample_rate_hz = alac.sample_rate_hz;
                     bits_per_sample = alac.bits_per_sample;
                     channels = alac.channels;
                 } else {
+                    if codec == "aac" {
+                        declared_average_bps = mp4.average_bps;
+                    }
                     channels = channels.or(mp4.channels);
                     sample_rate_hz = sample_rate_hz.or(mp4.sample_rate_hz);
                 }
@@ -617,9 +695,11 @@ fn probe_audio_file_native(
         }
     }
 
-    if codec == "alac" {
+    if detected_container == Some("mp4") || codec == "alac" {
         // For MP4, Symphonia's n_frames is mdhd duration in media ticks.
-        let timing = n_frames.zip(codec_params.time_base);
+        let timing = n_frames
+            .zip(codec_params.time_base)
+            .filter(|(_, base)| base.denom > 0 && base.numer > 0);
         duration_secs = timing
             .map(|(ticks, base)| ticks as f64 * f64::from(base.numer) / f64::from(base.denom));
         n_frames = timing
@@ -634,6 +714,33 @@ fn probe_audio_file_native(
         .filter(|&d| d > 0.0)
         .map(|d| ((file_size as f64 * 8.0) / d / 1000.0) as u32);
 
+    let mut audio_bitrates = AudioBitrates {
+        whole_file_average: duration_secs.and_then(|duration| {
+            average_rate(file_size, duration, AudioRateSource::FileSizeAndDuration)
+        }),
+        ..Default::default()
+    };
+    let pcm = linear_pcm_width(codec);
+    if let Some(width) = pcm {
+        let stored_bits = codec_params.bits_per_coded_sample.unwrap_or(width);
+        audio_bitrates.encoded_audio =
+            sample_throughput(sample_rate_hz, channels, Some(stored_bits));
+        audio_bitrates.mode = audio_bitrates.encoded_audio.map(|_| BitrateMode::Constant);
+    } else {
+        audio_bitrates.encoded_audio = declared_average_bps.map(|bps| AudioRate {
+            bps: u64::from(bps),
+            source: AudioRateSource::CodecDeclaredAverage,
+        });
+    }
+    if pcm.is_some() || matches!(codec, "flac" | "alac") {
+        let valid_bits = if codec.starts_with("pcm_f") {
+            pcm
+        } else {
+            bits_per_sample
+        };
+        audio_bitrates.uncompressed_audio = sample_throughput(sample_rate_hz, channels, valid_bits);
+    }
+
     Ok(AudioInfo {
         path: path.to_owned(),
         container,
@@ -646,6 +753,7 @@ fn probe_audio_file_native(
         duration_secs,
         n_frames,
         bitrate_kbps,
+        audio_bitrates,
         has_artwork,
         profile,
         priming_samples,
@@ -669,6 +777,28 @@ fn aal_audio_info(path: &Path, file_size: u64, file: &aal::AalFile) -> AudioInfo
         duration_secs: Some(duration_secs),
         n_frames: Some(file.sample_frames),
         bitrate_kbps: Some(((file_size as f64 * 8.0) / duration_secs / 1000.0) as u32),
+        audio_bitrates: AudioBitrates {
+            encoded_audio: average_rate(
+                file.payload_bytes,
+                duration_secs,
+                AudioRateSource::PayloadSizeAndDuration,
+            ),
+            whole_file_average: average_rate(
+                file_size,
+                duration_secs,
+                AudioRateSource::FileSizeAndDuration,
+            ),
+            uncompressed_audio: sample_throughput(
+                Some(aal::SAMPLE_RATE_HZ),
+                Some(aal::CHANNELS),
+                Some(aal::BITS_PER_SAMPLE),
+            ),
+            nominal_core: Some(AudioRate {
+                bps: u64::from(file.profile.core_kbps) * 1000,
+                source: AudioRateSource::NominalCoreProfile,
+            }),
+            ..Default::default()
+        },
         has_artwork: false,
         profile: Some(file.profile.id.to_string()),
         priming_samples: None,
@@ -934,25 +1064,30 @@ fn parse_ffprobe_audio(path: &Path, json: &serde_json::Value) -> Result<AudioInf
             .map(|value| (value / 1000) as u32)
     });
 
+    let AudioStream {
+        codec,
+        profile,
+        sample_rate_hz,
+        channels,
+        mut audio_bitrates,
+        ..
+    } = parse_audio_stream(stream);
+    audio_bitrates.whole_file_average = ffprobe_file_average(fmt, duration_secs);
     Ok(AudioInfo {
         path: path.to_owned(),
         container: extension_lowercase(path),
         detected_container: ffprobe_detected_container(fmt),
-        codec: stream["codec_name"]
-            .as_str()
-            .unwrap_or("unknown")
-            .to_string(),
-        sample_rate_hz: stream["sample_rate"]
-            .as_str()
-            .and_then(|value| value.parse::<u32>().ok()),
-        channels: stream["channels"].as_u64().map(|value| value as u8),
+        codec,
+        sample_rate_hz,
+        channels,
         bits_per_sample: ffprobe_integer_bits(stream),
         dsd: None,
         duration_secs,
         n_frames: None,
         bitrate_kbps,
+        audio_bitrates,
         has_artwork: has_attached_pic(streams),
-        profile: ffprobe_optional_string(stream, "profile"),
+        profile,
         priming_samples: None,
         has_chapters: false,
         tags: ffprobe_format_tags(fmt),
@@ -994,6 +1129,10 @@ fn parse_ffprobe_dsd(path: &Path, container: &str, json: &serde_json::Value) -> 
         .ok_or_else(|| anyhow!("invalid DSD sample rate in {}", path.display()))?;
     let stream = first_audio_stream(path, ffprobe_streams(json)?)?;
     audio.duration_secs = ffprobe_duration(stream).or(audio.duration_secs);
+    if audio.audio_bitrates.whole_file_average.is_none() {
+        audio.audio_bitrates.whole_file_average =
+            ffprobe_file_average(&json["format"], audio.duration_secs);
+    }
     audio.has_chapters = json["chapters"]
         .as_array()
         .is_some_and(|chapters| !chapters.is_empty());
@@ -1001,6 +1140,15 @@ fn parse_ffprobe_dsd(path: &Path, container: &str, json: &serde_json::Value) -> 
         audio.tags.entry(key).or_insert(value);
     }
     audio.detected_container = Some(container.to_owned());
+    let throughput = sample_throughput(Some(sample_rate_hz), audio.channels, Some(1));
+    audio.audio_bitrates.uncompressed_audio = throughput;
+    if matches!(compression, DsdCompression::Raw) {
+        audio.audio_bitrates.encoded_audio = throughput;
+        audio.audio_bitrates.mode = throughput.map(|_| BitrateMode::Constant);
+    } else {
+        // The bundled demuxer does not establish a compressed DST payload rate.
+        audio.audio_bitrates.encoded_audio = None;
+    }
     audio.dsd = Some(DsdInfo {
         sample_rate_hz,
         compression,
@@ -1058,17 +1206,39 @@ fn ffprobe_format_tags(fmt: &serde_json::Value) -> BTreeMap<String, String> {
 }
 
 fn parse_audio_stream(stream: &serde_json::Value) -> AudioStream {
+    let codec = stream["codec_name"].as_str().unwrap_or("unknown");
+    let sample_rate_hz = stream["sample_rate"]
+        .as_str()
+        .and_then(|value| value.parse().ok());
+    let channels = stream["channels"]
+        .as_u64()
+        .and_then(|value| u8::try_from(value).ok());
+    let pcm_width = linear_pcm_width(codec);
+    let pcm_rate = sample_throughput(sample_rate_hz, channels, pcm_width);
+    let valid_bits = if codec.starts_with("pcm_f") {
+        pcm_width
+    } else if pcm_width.is_some() || matches!(codec, "flac" | "alac") {
+        ffprobe_integer_bits(stream)
+    } else {
+        None
+    };
     AudioStream {
-        codec: stream["codec_name"]
-            .as_str()
-            .unwrap_or("unknown")
-            .to_string(),
+        codec: codec.to_owned(),
         profile: ffprobe_optional_string(stream, "profile"),
-        sample_rate_hz: stream["sample_rate"]
-            .as_str()
-            .and_then(|value| value.parse::<u32>().ok()),
-        channels: stream["channels"].as_u64().map(|value| value as u8),
+        sample_rate_hz,
+        channels,
         bitrate_kbps: stream_bitrate_kbps(stream),
+        audio_bitrates: AudioBitrates {
+            encoded_audio: pcm_rate.or_else(|| {
+                ffprobe_positive_integer(&stream["bit_rate"]).map(|bps| AudioRate {
+                    bps,
+                    source: AudioRateSource::FfprobeStream,
+                })
+            }),
+            uncompressed_audio: sample_throughput(sample_rate_hz, channels, valid_bits),
+            mode: pcm_rate.map(|_| BitrateMode::Constant),
+            ..Default::default()
+        },
     }
 }
 
@@ -1128,6 +1298,34 @@ fn stream_bitrate_kbps(stream: &serde_json::Value) -> Option<u32> {
         .and_then(|value| value.parse::<u64>().ok())
         .filter(|&value| value > 0)
         .map(|value| (value / 1000) as u32)
+}
+
+fn ffprobe_positive_integer(value: &serde_json::Value) -> Option<u64> {
+    value
+        .as_u64()
+        .or_else(|| value.as_str()?.parse().ok())
+        .filter(|&n| n > 0)
+}
+
+fn ffprobe_file_average(fmt: &serde_json::Value, duration: Option<f64>) -> Option<AudioRate> {
+    average_rate(
+        ffprobe_positive_integer(&fmt["size"])?,
+        duration?,
+        AudioRateSource::FileSizeAndDuration,
+    )
+}
+
+fn linear_pcm_width(codec: &str) -> Option<u32> {
+    match codec {
+        "pcm_s8" | "pcm_u8" => Some(8),
+        "pcm_s16le" | "pcm_s16be" | "pcm_u16le" | "pcm_u16be" => Some(16),
+        "pcm_s24le" | "pcm_s24be" | "pcm_u24le" | "pcm_u24be" => Some(24),
+        "pcm_s32le" | "pcm_s32be" | "pcm_u32le" | "pcm_u32be" | "pcm_f32le" | "pcm_f32be" => {
+            Some(32)
+        }
+        "pcm_f64le" | "pcm_f64be" => Some(64),
+        _ => None,
+    }
 }
 
 fn ffprobe_integer_bits(stream: &serde_json::Value) -> Option<u32> {
@@ -1348,6 +1546,7 @@ mod tests {
             duration_secs: Some(1.0),
             n_frames: None,
             bitrate_kbps: Some(128),
+            audio_bitrates: Default::default(),
             has_artwork: false,
             profile: profile.map(str::to_string),
             priming_samples: priming,
@@ -1436,7 +1635,7 @@ mod tests {
             ("dsdiff", "iff", "dst", "dst"),
         ] {
             let json = serde_json::json!({
-                "format": {"format_name": demuxer, "tags": {"TITLE": "Example"}},
+                "format": {"format_name": demuxer, "size": "1000000", "tags": {"TITLE": "Example"}},
                 "streams": [
                     {"codec_type": "audio", "codec_name": codec, "sample_rate": "352800",
                      "channels": 2, "duration": "1.25"},
@@ -1453,6 +1652,16 @@ mod tests {
             assert!(result["bits_per_sample"].is_null());
             assert_eq!(result["dsd"]["sample_rate_hz"], 2_822_400);
             assert_eq!(result["dsd"]["compression"], compression);
+            let rates = &result["audio_bitrates"];
+            assert_eq!(rates["uncompressed_audio"]["bps"], 5_644_800);
+            assert_eq!(rates["whole_file_average"]["bps"], 6_400_000);
+            if compression == "raw" {
+                assert_eq!(rates["encoded_audio"], rates["uncompressed_audio"]);
+                assert_eq!(rates["mode"], "constant");
+            } else {
+                assert!(rates.get("encoded_audio").is_none());
+                assert!(rates.get("mode").is_none());
+            }
             assert_eq!(result["channels"], 2);
             assert_eq!(result["duration_secs"], 1.25);
             assert_eq!(result["tags"]["title"], "Example");
@@ -1547,6 +1756,11 @@ mod tests {
         assert_eq!(video.display_aspect_ratio.as_deref(), Some("4:3"));
         assert!(video.frame_rate.is_some());
         assert_eq!(info.audio_streams[0].profile.as_deref(), Some("LC"));
+        let rates = &info.audio_streams[0].audio_bitrates;
+        assert_eq!(rates.encoded_audio.unwrap().bps, 128_000);
+        assert!(rates.whole_file_average.is_none());
+        assert!(rates.uncompressed_audio.is_none());
+        assert!(rates.mode.is_none());
     }
 
     #[test]

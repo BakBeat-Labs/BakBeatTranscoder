@@ -17,6 +17,9 @@ BakBeat and BakBeat Sync can use `bbt --json probe <file>` for DSF and DSDIFF (`
     "sample_rate_hz": 2822400,
     "compression": "dst"
   },
+  "audio_bitrates": {
+    "uncompressed_audio": {"bps": 5644800, "source": "sample_geometry"}
+  },
   "tags": { "title": "Example" }
 }
 ```
@@ -26,3 +29,5 @@ BakBeat and BakBeat Sync can use `bbt --json probe <file>` for DSF and DSDIFF (`
 - `duration_secs` uses the declared audio-stream duration when available. `tags` contains lowercased container and audio-stream tags exposed by FFmpeg, with container tags taking precedence. `has_chapters` indicates recognized chapters. `has_artwork` reports a recognized attached picture, including supported ID3 APIC on DSF or within the DSDIFF sound properties. For image bytes, use the separate `bbt extract-artwork` command.
 
 Probe seekable local files for header-based inspection. The DSD path disables ffprobe’s stream analysis and skips the audio payload by seeking. Headers, tags and embedded artwork are read, and ordinary I/O buffering can include some audio bytes. The operation does not validate the full audio stream. The DSD contract describes inspection only.
+
+See the [audio inspection contract](BBT-Audio-Inspection.md) for bitrate scope and provenance.

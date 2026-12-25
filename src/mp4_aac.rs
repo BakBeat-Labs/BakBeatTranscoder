@@ -103,6 +103,7 @@ fn adts_frame_at(data: &[u8], offset: usize) -> Option<(usize, bool)> {
 pub struct Mp4AacInfo {
     pub priming_samples: Option<u64>,
     pub profile: Option<String>,
+    pub average_bps: Option<u32>,
     pub sample_rate_hz: Option<u32>,
     pub channels: Option<u8>,
     pub has_chapters: bool,
@@ -116,6 +117,7 @@ pub struct Mp4AacInfo {
 pub struct AlacInfo {
     pub sample_rate_hz: Option<u32>,
     pub bits_per_sample: Option<u32>,
+    pub average_bps: Option<u32>,
     pub channels: Option<u8>,
 }
 
@@ -196,8 +198,9 @@ fn walk_boxes(data: &[u8], info: &mut Mp4AacInfo, in_sound_track: bool, track_in
             }
             b"stsd" => walk_stsd(payload, info, in_sound_track),
             b"esds" if in_sound_track => {
-                if let Some(profile) = profile_from_esds(payload) {
+                if let Some((profile, average_bps)) = audio_config_from_esds(payload) {
                     info.profile = Some(profile);
+                    info.average_bps = average_bps;
                 }
             }
             b"chpl" | b"chap" => info.has_chapters = true,
@@ -285,6 +288,7 @@ fn alac_sample_entry(payload: &[u8]) -> Option<AlacInfo> {
             .unwrap_or(AlacInfo {
                 sample_rate_hz: (sample_rate > 0).then_some(sample_rate),
                 bits_per_sample: (bits > 0).then_some(bits),
+                average_bps: None,
                 channels: u8::try_from(channels).ok().filter(|&n| n > 0),
             }),
     )
@@ -312,6 +316,7 @@ fn parse_alac_config(payload: &[u8]) -> Option<AlacInfo> {
     let frame_length = u32::from_be_bytes(config[0..4].try_into().ok()?);
     let bits = config[5];
     let channels = config[9];
+    let average_bps = u32::from_be_bytes(config[16..20].try_into().ok()?);
     let rate = u32::from_be_bytes(config[20..24].try_into().ok()?);
     if frame_length == 0
         || config[4] != 0
@@ -324,6 +329,7 @@ fn parse_alac_config(payload: &[u8]) -> Option<AlacInfo> {
     Some(AlacInfo {
         sample_rate_hz: Some(rate),
         bits_per_sample: Some(u32::from(bits)),
+        average_bps: (average_bps > 0).then_some(average_bps),
         channels: Some(channels),
     })
 }
@@ -361,14 +367,14 @@ fn parse_elst_priming(payload: &[u8]) -> Option<u64> {
     Some(0)
 }
 
-fn profile_from_esds(payload: &[u8]) -> Option<String> {
+fn audio_config_from_esds(payload: &[u8]) -> Option<(String, Option<u32>)> {
     // Skip FullBox header if present.
     let body = if payload.len() > 4 {
         &payload[4..]
     } else {
         payload
     };
-    let asc = find_decoder_specific_info(body)?;
+    let (asc, average_bps) = find_decoder_specific_info(body)?;
     if asc.is_empty() {
         return None;
     }
@@ -376,17 +382,18 @@ fn profile_from_esds(payload: &[u8]) -> Option<String> {
     if object_type == 31 && asc.len() >= 2 {
         object_type = 32 + (asc[1] >> 3);
     }
-    Some(match object_type {
+    let profile = match object_type {
         2 => "LC".to_string(),
         5 => "HE-AAC".to_string(),
         29 => "HE-AACv2".to_string(),
         1 => "MAIN".to_string(),
         4 => "LTP".to_string(),
         other => format!("AOT-{other}"),
-    })
+    };
+    Some((profile, average_bps))
 }
 
-fn find_decoder_specific_info(data: &[u8]) -> Option<&[u8]> {
+fn find_decoder_specific_info(data: &[u8]) -> Option<(&[u8], Option<u32>)> {
     let mut i = 0usize;
     while i + 2 < data.len() {
         let tag = data[i];
@@ -398,7 +405,7 @@ fn find_decoder_specific_info(data: &[u8]) -> Option<&[u8]> {
         let end = (start + len).min(data.len());
         let body = &data[start..end];
         if tag == 0x05 {
-            return Some(body);
+            return Some((body, None));
         }
         if tag == 0x03 {
             let nested = skip_es_descriptor_header(body)?;
@@ -407,8 +414,9 @@ fn find_decoder_specific_info(data: &[u8]) -> Option<&[u8]> {
             }
         } else if tag == 0x04 {
             let nested = body.get(13..)?;
-            if let Some(found) = find_decoder_specific_info(nested) {
-                return Some(found);
+            if let Some((config, _)) = find_decoder_specific_info(nested) {
+                let average_bps = u32::from_be_bytes(body[9..13].try_into().ok()?);
+                return Some((config, (average_bps > 0).then_some(average_bps)));
             }
         }
         i = end;
@@ -649,7 +657,10 @@ mod tests {
         let payload = hex_bytes(
             "000000000380808025000100048080801740150000000001f4000001f3770580808005121056e500",
         );
-        assert_eq!(profile_from_esds(&payload).as_deref(), Some("LC"));
+        assert_eq!(
+            audio_config_from_esds(&payload),
+            Some(("LC".to_owned(), Some(127_863)))
+        );
     }
 
     fn hex_bytes(s: &str) -> Vec<u8> {
