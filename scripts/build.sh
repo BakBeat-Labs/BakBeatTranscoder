@@ -452,13 +452,13 @@ reuse_local_deckard_ffmpeg() {
     echo "error: Deckard FFmpeg output is incomplete: $src" >&2
     return 1
   fi
-  local version upstream
+  local version revision
   version="$(lock ffmpeg.version)"
-  upstream="$(py -c 'import json; d=json.load(open("toolchain/toolchain.lock.json")); print(d["platforms"]["windows-x86_64"]["ffmpeg_override"]["upstream_revision"][:10])')"
+  revision="$(lock platforms.windows-x86_64.ffmpeg_override.revision)"
   if ! grep -Fqx "version=$version" "$src/BUILD_INFO.txt" \
      || ! grep -Fqx "license=GPL-3.0-or-later" "$src/BUILD_INFO.txt" \
      || ! grep -Fqx "profile=BakBeat" "$src/BUILD_INFO.txt" \
-     || ! grep -Fqx "deckard-ffmpeg=$upstream" "$src/BUILD_INFO.txt"; then
+     || ! grep -Fqx "deckard-ffmpeg=${revision:0:10}" "$src/BUILD_INFO.txt"; then
     echo "error: Deckard FFmpeg BUILD_INFO.txt does not match the locked Windows build: $src" >&2
     return 1
   fi
@@ -466,6 +466,13 @@ reuse_local_deckard_ffmpeg() {
   first_line="$("$src/bin/ffmpeg.exe" -hide_banner -version 2>/dev/null | head -1 || true)"
   if [[ "$first_line" != "ffmpeg version $version "* ]]; then
     echo "error: Deckard ffmpeg.exe does not report the locked version $version: $first_line" >&2
+    return 1
+  fi
+  local demuxers
+  demuxers="$("$src/bin/ffprobe.exe" -hide_banner -demuxers)" || return 1
+  if ! grep -Eq '^[[:space:]]*D[[:space:]]+dsf[[:space:]]' <<< "$demuxers" \
+     || ! grep -Eq '^[[:space:]]*D[[:space:]]+iff[[:space:]]' <<< "$demuxers"; then
+    echo "error: Deckard ffprobe.exe lacks the locked DSF and IFF demuxers: $src" >&2
     return 1
   fi
   rm -rf ffmpeg-dist && mkdir -p ffmpeg-dist

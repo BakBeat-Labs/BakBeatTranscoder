@@ -210,8 +210,8 @@ bbt transcode out/track.oma --codec flac --output restored    # exact PCM
 
 ### `bbt probe`
 
-Inspects media and prints source facts. Audio probing is native via Symphonia;
-video probing uses `ffprobe` as a subprocess.
+Inspects media and prints source facts. BBT uses Symphonia for most audio
+formats and the bundled `ffprobe` for video, ASF/WMA and native DSD.
 
 ```bash
 bbt probe "track.flac" --json
@@ -223,6 +223,9 @@ rather than the filename. The existing `container` field keeps its
 extension-derived meaning for consumer compatibility. ASF/WMA files are
 inspected through the existing ffprobe subprocess boundary; audio-only ASF is
 reported as audio, while ASF with real video streams is reported as video.
+DSF and DSDIFF support includes raw DSD and DST-compressed DSDIFF. See the
+[native DSD JSON contract](docs/contracts/BBT-DSD-Inspection.md) for rates,
+compression, metadata and artwork fields.
 
 Artifact records in `manifest.json` may additionally include measured
 `detected_container`, `sample_rate_hz`, `channels`, `bits_per_sample`, and

@@ -1,0 +1,28 @@
+# Native DSD inspection
+
+BakBeat and BakBeat Sync can use `bbt --json probe <file>` for DSF and DSDIFF (`.dff`). BBT identifies these containers by their signatures and uses the bundled ffprobe to read their headers and supported metadata.
+
+```json
+{
+  "media_type": "audio",
+  "container": "dff",
+  "detected_container": "dsdiff",
+  "codec": "dst",
+  "sample_rate_hz": null,
+  "channels": 2,
+  "bits_per_sample": null,
+  "duration_secs": 1.25,
+  "has_artwork": true,
+  "dsd": {
+    "sample_rate_hz": 2822400,
+    "compression": "dst"
+  },
+  "tags": { "title": "Example" }
+}
+```
+
+- `dsd.sample_rate_hz` is the native number of one-bit samples per channel per second. DSD64 is 2,822,400 Hz. `dsd.compression` is `raw` for uncompressed DSF or DSDIFF and `dst` for DST-compressed DSDIFF. `codec` remains FFmpeg’s codec name.
+- `detected_container` is `dsf` or `dsdiff`. The legacy `container` field still reflects the filename extension. Existing formats keep their current fields and omit `dsd`. Native DSD leaves the generic `sample_rate_hz` and integer `bits_per_sample` null.
+- `duration_secs` uses the declared audio-stream duration when available. `tags` contains lowercased container and audio-stream tags exposed by FFmpeg, with container tags taking precedence. `has_chapters` indicates recognized chapters. `has_artwork` reports a recognized attached picture, including supported ID3 APIC on DSF or within the DSDIFF sound properties. For image bytes, use the separate `bbt extract-artwork` command.
+
+Probe seekable local files for header-based inspection. The DSD path disables ffprobe’s stream analysis and skips the audio payload by seeking. Headers, tags and embedded artwork are read, and ordinary I/O buffering can include some audio bytes. The operation does not validate the full audio stream. The DSD contract describes inspection only.

@@ -553,7 +553,7 @@ fn cmd_resume(args: cli::ResumeArgs, json: bool) -> Result<()> {
 fn cmd_probe(args: cli::ProbeArgs, json: bool) -> Result<()> {
     use probe::MediaInfo;
 
-    let info = probe::probe_media(&args.file)?;
+    let info = probe::inspect_media(&args.file)?;
 
     if json {
         println!("{}", serde_json::to_string_pretty(&info)?);
@@ -568,6 +568,13 @@ fn cmd_probe(args: cli::ProbeArgs, json: bool) -> Result<()> {
             println!("codec:       {}", a.codec);
             if let Some(sr) = a.sample_rate_hz {
                 println!("sample rate: {sr} Hz");
+            }
+            if let Some(dsd) = &a.dsd {
+                let compression = match dsd.compression {
+                    probe::DsdCompression::Raw => "raw",
+                    probe::DsdCompression::Dst => "DST",
+                };
+                println!("DSD rate:    {} Hz ({compression})", dsd.sample_rate_hz);
             }
             if let Some(ch) = a.channels {
                 println!("channels:    {ch}");

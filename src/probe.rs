@@ -59,6 +59,9 @@ pub struct AudioInfo {
     pub sample_rate_hz: Option<u32>,
     pub channels: Option<u8>,
     pub bits_per_sample: Option<u32>,
+    /// Native one-bit audio facts, present for DSF and DSDIFF inspection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dsd: Option<DsdInfo>,
     pub duration_secs: Option<f64>,
     /// Total frame count from the container (includes encoder priming + trailing padding for AAC).
     /// Used for gapless trim calculations when iTunSMPB total_pcm_samples is absent.
@@ -80,6 +83,20 @@ pub struct AudioInfo {
     #[serde(default)]
     pub has_chapters: bool,
     pub tags: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DsdInfo {
+    /// One-bit samples per channel per second.
+    pub sample_rate_hz: u32,
+    pub compression: DsdCompression,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DsdCompression {
+    Raw,
+    Dst,
 }
 
 /// Probe result for a video file (ffprobe-based).
@@ -346,7 +363,26 @@ fn requires_unverified_cbr(spec: &TranscodeSpec) -> bool {
 /// because Symphonia 0.5.5 has no ASF demuxer. All other video files retain the
 /// previous extension-routed ffprobe behavior.
 pub fn probe_media(path: &Path) -> Result<MediaInfo> {
+    probe_media_with_dsd(path, false)
+}
+
+pub fn inspect_media(path: &Path) -> Result<MediaInfo> {
+    probe_media_with_dsd(path, true)
+}
+
+fn probe_media_with_dsd(path: &Path, inspect_dsd: bool) -> Result<MediaInfo> {
     let detected = detect_container(path);
+
+    if let Some(container @ ("dsf" | "dsdiff")) = detected {
+        if !inspect_dsd {
+            return Err(anyhow!("DSD input is supported only by media inspection"));
+        }
+        let json = run_ffprobe_json_with_options(
+            path,
+            &["-v", "error", "-nofind_stream_info", "-show_chapters"],
+        )?;
+        return parse_ffprobe_dsd(path, container, &json).map(MediaInfo::Audio);
+    }
 
     if detected == Some("asf") {
         return probe_asf_file(path);
@@ -374,6 +410,13 @@ fn detect_container(path: &Path) -> Option<&'static str> {
     let mut file = File::open(path).ok()?;
     let read = file.read(&mut header).ok()?;
     let header = &header[..read];
+
+    if header.starts_with(b"DSD \x1c\0\0\0\0\0\0\0") {
+        return Some("dsf");
+    }
+    if header.len() >= 16 && header.starts_with(b"FRM8") && &header[12..16] == b"DSD " {
+        return Some("dsdiff");
+    }
 
     if header.starts_with(b"ID3") {
         return detect_id3_container(&mut file, header);
@@ -599,6 +642,7 @@ fn probe_audio_file_native(
         sample_rate_hz,
         channels,
         bits_per_sample,
+        dsd: None,
         duration_secs,
         n_frames,
         bitrate_kbps,
@@ -621,6 +665,7 @@ fn aal_audio_info(path: &Path, file_size: u64, file: &aal::AalFile) -> AudioInfo
         sample_rate_hz: Some(aal::SAMPLE_RATE_HZ),
         channels: Some(aal::CHANNELS),
         bits_per_sample: Some(aal::BITS_PER_SAMPLE),
+        dsd: None,
         duration_secs: Some(duration_secs),
         n_frames: Some(file.sample_frames),
         bitrate_kbps: Some(((file_size as f64 * 8.0) / duration_secs / 1000.0) as u32),
@@ -791,6 +836,10 @@ fn probe_asf_file(path: &Path) -> Result<MediaInfo> {
 }
 
 fn run_ffprobe_json(path: &Path) -> Result<serde_json::Value> {
+    run_ffprobe_json_with_options(path, &[])
+}
+
+fn run_ffprobe_json_with_options(path: &Path, options: &[&str]) -> Result<serde_json::Value> {
     let ffprobe = binaries::find_ffprobe().ok_or_else(|| {
         anyhow!(
             "ffprobe not found — install FFmpeg (https://ffmpeg.org) or set \
@@ -806,8 +855,10 @@ fn run_ffprobe_json(path: &Path) -> Result<serde_json::Value> {
             "json",
             "-show_streams",
             "-show_format",
-            &path.to_string_lossy(),
         ])
+        .args(options)
+        .arg("-i")
+        .arg(path)
         .output()
         .context("running ffprobe")?;
 
@@ -873,11 +924,7 @@ fn parse_ffprobe_video(path: &Path, json: &serde_json::Value) -> Result<VideoInf
 fn parse_ffprobe_audio(path: &Path, json: &serde_json::Value) -> Result<AudioInfo> {
     let streams = ffprobe_streams(json)?;
     let fmt = &json["format"];
-    let stream = streams
-        .iter()
-        .find(|stream| stream["codec_type"].as_str() == Some("audio"))
-        .ok_or_else(|| anyhow!("no audio track found in {}", path.display()))?;
-
+    let stream = first_audio_stream(path, streams)?;
     let duration_secs = ffprobe_duration(fmt);
     let bitrate_kbps = stream_bitrate_kbps(stream).or_else(|| {
         fmt["bit_rate"]
@@ -900,15 +947,65 @@ fn parse_ffprobe_audio(path: &Path, json: &serde_json::Value) -> Result<AudioInf
             .and_then(|value| value.parse::<u32>().ok()),
         channels: stream["channels"].as_u64().map(|value| value as u8),
         bits_per_sample: ffprobe_integer_bits(stream),
+        dsd: None,
         duration_secs,
         n_frames: None,
         bitrate_kbps,
-        has_artwork: has_attached_pic(&streams),
+        has_artwork: has_attached_pic(streams),
         profile: ffprobe_optional_string(stream, "profile"),
         priming_samples: None,
         has_chapters: false,
         tags: ffprobe_format_tags(fmt),
     })
+}
+
+fn first_audio_stream<'a>(
+    path: &Path,
+    streams: &'a [serde_json::Value],
+) -> Result<&'a serde_json::Value> {
+    streams
+        .iter()
+        .find(|stream| stream["codec_type"].as_str() == Some("audio"))
+        .ok_or_else(|| anyhow!("no audio track found in {}", path.display()))
+}
+
+fn parse_ffprobe_dsd(path: &Path, container: &str, json: &serde_json::Value) -> Result<AudioInfo> {
+    let mut audio = parse_ffprobe_audio(path, json)?;
+    let compression = match (
+        container,
+        audio.detected_container.as_deref(),
+        audio.codec.as_str(),
+    ) {
+        ("dsf", Some("dsf"), "dsd_lsbf_planar" | "dsd_msbf_planar")
+        | ("dsdiff", Some("iff"), "dsd_msbf") => DsdCompression::Raw,
+        ("dsdiff", Some("iff"), "dst") => DsdCompression::Dst,
+        _ => {
+            return Err(anyhow!(
+                "unexpected DSD format or codec in {}",
+                path.display()
+            ))
+        }
+    };
+    let sample_rate_hz = audio
+        .sample_rate_hz
+        .take()
+        .filter(|&rate| rate > 0)
+        .and_then(|rate| rate.checked_mul(8))
+        .ok_or_else(|| anyhow!("invalid DSD sample rate in {}", path.display()))?;
+    let stream = first_audio_stream(path, ffprobe_streams(json)?)?;
+    audio.duration_secs = ffprobe_duration(stream).or(audio.duration_secs);
+    audio.has_chapters = json["chapters"]
+        .as_array()
+        .is_some_and(|chapters| !chapters.is_empty());
+    for (key, value) in ffprobe_format_tags(stream) {
+        audio.tags.entry(key).or_insert(value);
+    }
+    audio.detected_container = Some(container.to_owned());
+    audio.dsd = Some(DsdInfo {
+        sample_rate_hz,
+        compression,
+    });
+    Ok(audio)
 }
 
 fn ffprobe_streams(json: &serde_json::Value) -> Result<&[serde_json::Value]> {
@@ -1247,6 +1344,7 @@ mod tests {
             sample_rate_hz: Some(rate),
             channels: Some(channels),
             bits_per_sample: None,
+            dsd: None,
             duration_secs: Some(1.0),
             n_frames: None,
             bitrate_kbps: Some(128),
@@ -1328,6 +1426,38 @@ mod tests {
 
     fn ffmpeg_path() -> Option<std::path::PathBuf> {
         binaries::find_ffmpeg()
+    }
+
+    #[test]
+    fn dsd_probe_uses_native_rate_and_stream_duration() {
+        for (container, demuxer, codec, compression) in [
+            ("dsf", "dsf", "dsd_lsbf_planar", "raw"),
+            ("dsdiff", "iff", "dsd_msbf", "raw"),
+            ("dsdiff", "iff", "dst", "dst"),
+        ] {
+            let json = serde_json::json!({
+                "format": {"format_name": demuxer, "tags": {"TITLE": "Example"}},
+                "streams": [
+                    {"codec_type": "audio", "codec_name": codec, "sample_rate": "352800",
+                     "channels": 2, "duration": "1.25"},
+                    {"codec_type": "video", "disposition": {"attached_pic": 1}}
+                ]
+            });
+            let path = Path::new("track.bin");
+            let audio = parse_ffprobe_dsd(path, container, &json).unwrap();
+            let result = serde_json::to_value(MediaInfo::Audio(audio)).unwrap();
+            assert_eq!(result["container"], "bin");
+            assert_eq!(result["detected_container"], container);
+            assert_eq!(result["codec"], codec);
+            assert!(result["sample_rate_hz"].is_null());
+            assert!(result["bits_per_sample"].is_null());
+            assert_eq!(result["dsd"]["sample_rate_hz"], 2_822_400);
+            assert_eq!(result["dsd"]["compression"], compression);
+            assert_eq!(result["channels"], 2);
+            assert_eq!(result["duration_secs"], 1.25);
+            assert_eq!(result["tags"]["title"], "Example");
+            assert_eq!(result["has_artwork"], true);
+        }
     }
 
     #[test]
