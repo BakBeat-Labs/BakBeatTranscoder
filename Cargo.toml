@@ -23,7 +23,7 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 # Audio probing — MPL-2.0, compatible with our license
 # Symphonia is our metadata/format authority; FFmpeg is only an execution adapter
 symphonia = { version = "0.5", features = ["mp3", "aac", "flac", "vorbis", "wav", "ogg", "isomp4", "aiff", "all-codecs"] }
-symphonia-metadata = "0.5"
+id3 = "=1.14.0"
 
 # Hashing for deterministic graph IDs and artifact verification
 sha2 = "0.10"

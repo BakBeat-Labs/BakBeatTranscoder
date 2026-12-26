@@ -13,6 +13,7 @@ import hashlib
 import json
 import shlex
 import shutil
+import subprocess
 from pathlib import Path
 
 
@@ -51,6 +52,45 @@ def copy_tree(source: Path, destination: Path) -> None:
     shutil.copytree(source, destination)
 
 
+def generate_id3_notices(output: Path, platform_name: str) -> list[dict]:
+    target = {
+        "macos-arm64": "aarch64-apple-darwin",
+        "linux-x86_64": "x86_64-unknown-linux-gnu",
+        "windows-x86_64": "x86_64-pc-windows-msvc",
+    }[platform_name]
+    root = Path(__file__).resolve().parents[2]
+    metadata = json.loads(subprocess.check_output(
+        ["cargo", "metadata", "--locked", "--offline", "--format-version", "1", "--filter-platform", target],
+        cwd=root,
+    ))
+    selected = subprocess.check_output(
+        ["cargo", "tree", "--locked", "--offline", "--package", "id3", "--edges", "normal",
+         "--target", target, "--prefix", "none", "--no-dedupe", "--format", "{p}"],
+        cwd=root, text=True,
+    )
+    packages = {f'{p["name"]} v{p["version"]}': p for p in metadata["packages"]}
+    notices = ["BBT ID3 decoder and its linked dependencies", ""]
+    components = []
+    for identifier in sorted(set(selected.splitlines())):
+        package = packages[identifier]
+        root = Path(package["manifest_path"]).parent
+        licenses = sorted({path for pattern in ("LICENSE*", "COPYING*", "NOTICE*")
+                           for path in root.glob(pattern) if path.is_file()})
+        if not package["license"] or not licenses:
+            raise SystemExit(f"missing license data for {identifier}")
+        notices.extend([identifier, f'SPDX: {package["license"]}', ""])
+        for path in licenses:
+            notices.extend([path.name, path.read_text(encoding="utf-8").rstrip(), ""])
+        components.append({
+            "type": "library", "name": package["name"], "version": package["version"],
+            "purl": f'pkg:cargo/{package["name"]}@{package["version"]}',
+            "licenses": [{"expression": package["license"]}],
+            "properties": [{"name": "relationship", "value": "linked into bbt for DSDIFF metadata"}],
+        })
+    (output / "BBT-ID3-NOTICES.txt").write_text("\n".join(notices), encoding="utf-8")
+    return components
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--manifest", default="toolchain/toolchain.lock.json")
@@ -68,6 +108,7 @@ def main() -> int:
     ffmpeg_dependencies = resolve_ffmpeg_dependencies(manifest, args.platform)
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
+    id3_components = generate_id3_notices(output, args.platform)
 
     manifest_path = Path(args.manifest)
     license_candidates = []
@@ -255,7 +296,8 @@ def main() -> int:
             "--------------------------",
             "bbt is licensed MPL-2.0. The Rust dependency inventory is generated",
             "from Cargo.lock and cargo metadata by the toolchain validation job.",
-            "The repository carries MPL-2.0.txt and the crate notices in this file.",
+            "The DSDIFF ID3 decoder and its linked dependency notices are recorded",
+            "in BBT-ID3-NOTICES.txt.",
             "",
             "PART 3 - SOURCE AND RELINKING MATERIALS",
             "---------------------------------------",
@@ -430,6 +472,7 @@ def main() -> int:
                 ],
             }
         )
+    components.extend(id3_components)
     bom = {
         "bomFormat": "CycloneDX",
         "specVersion": "1.5",

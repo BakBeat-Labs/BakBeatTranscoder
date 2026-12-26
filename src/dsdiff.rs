@@ -2,45 +2,77 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! ID3 metadata carried by DSDIFF. FFmpeg still supplies the stream geometry
-//! and decodes the DSD or DST audio.
+//! The metadata authority for DSDIFF probing, image extraction and conversion.
+//! FFmpeg supplies stream geometry and decodes the DSD or DST audio.
 
+use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, ensure, Context, Result};
-use symphonia::core::io::BufReader;
-use symphonia::core::meta::{MetadataBuilder, MetadataRevision, StandardVisualKey, Visual};
-use symphonia_metadata::id3v2::read_id3v2;
+use id3::frame::{Chapter, Picture, PictureType};
+use id3::{Tag, TagLike};
 
-pub struct Id3Metadata {
-    top_level: Option<MetadataRevision>,
-    properties: Option<MetadataRevision>,
+#[derive(Default)]
+pub struct Metadata {
+    pub tags: BTreeMap<String, String>,
+    pub picture: Option<Picture>,
+    pub chapters: Vec<Chapter>,
 }
 
-impl Id3Metadata {
-    /// Apply properties first so a top-level ID3 tag takes precedence.
-    pub fn revisions(&self) -> impl Iterator<Item = &MetadataRevision> {
-        self.properties.iter().chain(self.top_level.iter())
+struct Chunk {
+    id: [u8; 4],
+    payload: Range<u64>,
+    next: u64,
+}
+
+impl Chunk {
+    fn read(file: &mut File, offset: u64, limit: u64) -> Result<Self> {
+        ensure!(limit - offset >= 12, "truncated DSDIFF chunk header");
+        file.seek(SeekFrom::Start(offset))?;
+        let mut header = [0; 12];
+        file.read_exact(&mut header)?;
+        let size = u64::from_be_bytes(header[4..].try_into()?);
+        let start = offset + 12;
+        ensure!(size <= limit - start, "DSDIFF chunk exceeds its container");
+        let end = start + size;
+        ensure!(size % 2 <= limit - end, "truncated DSDIFF chunk padding");
+        Ok(Self {
+            id: header[..4].try_into()?,
+            payload: start..end,
+            next: end + size % 2,
+        })
     }
 
-    pub fn artwork(&self) -> Option<&Visual> {
-        let pictures = self
-            .top_level
+    fn id3(&self, file: &mut File) -> Result<Tag> {
+        file.seek(SeekFrom::Start(self.payload.start))?;
+        let mut header = [0; 10];
+        ensure!(
+            self.payload.end - self.payload.start >= 10,
+            "truncated DSDIFF ID3 header"
+        );
+        file.read_exact(&mut header)?;
+        ensure!(
+            &header[..3] == b"ID3" && header[6..].iter().all(|&byte| byte < 0x80),
+            "invalid DSDIFF ID3 header"
+        );
+        let size = header[6..]
             .iter()
-            .chain(self.properties.iter())
-            .flat_map(|tag| tag.visuals())
-            .filter(|picture| !picture.data.is_empty() && picture.media_type.starts_with("image/"));
-        pictures
-            .clone()
-            .find(|picture| picture.usage == Some(StandardVisualKey::FrontCover))
-            .or_else(|| pictures.into_iter().next())
+            .fold(0_u32, |size, &byte| (size << 7) | u32::from(byte));
+        ensure!(
+            u64::from(size) <= self.payload.end - self.payload.start - 10,
+            "DSDIFF ID3 tag exceeds its chunk"
+        );
+        let mut data = vec![0; 10 + size as usize];
+        data[..10].copy_from_slice(&header);
+        file.read_exact(&mut data[10..])?;
+        Tag::read_from2(Cursor::new(data)).context("decoding DSDIFF ID3")
     }
 }
 
-pub fn read_id3(path: &Path) -> Result<Id3Metadata> {
+pub fn read(path: &Path) -> Result<Metadata> {
     let mut file = File::open(path)?;
     let mut header = [0; 16];
     file.read_exact(&mut header)?;
@@ -57,85 +89,314 @@ pub fn read_id3(path: &Path) -> Result<Id3Metadata> {
         "truncated DSDIFF form"
     );
 
-    let (top_level, properties) = locate_id3(&mut file, 16..end, true)?;
-    Ok(Id3Metadata {
-        top_level: top_level
-            .map(|range| read_tag(&mut file, range))
-            .transpose()?,
-        properties: properties
-            .map(|range| read_tag(&mut file, range))
-            .transpose()?,
-    })
-}
-
-/// Walk the outer form and the immediate children of `PROP/SND `. Audio and
-/// all other chunks are skipped by seeking, including multi-gigabyte DST data.
-fn locate_id3(
-    file: &mut File,
-    range: Range<u64>,
-    allow_properties: bool,
-) -> Result<(Option<Range<u64>>, Option<Range<u64>>)> {
-    let mut id3 = None;
-    let mut properties = None;
-    let mut offset = range.start;
-    while offset < range.end {
-        ensure!(range.end - offset >= 12, "truncated DSDIFF chunk header");
-        file.seek(SeekFrom::Start(offset))?;
-        let mut header = [0; 12];
-        file.read_exact(&mut header)?;
-        let size = u64::from_be_bytes(header[4..].try_into()?);
-        let start = offset + 12;
-        ensure!(
-            size <= range.end - start,
-            "DSDIFF chunk extends past its container"
-        );
-        let end = start + size;
-        let padding = size % 2;
-        ensure!(padding <= range.end - end, "truncated DSDIFF chunk padding");
-        match &header[..4] {
-            b"ID3 " | b"id3 " if id3.is_none() => id3 = Some(start..end),
-            b"PROP" if allow_properties && properties.is_none() && size >= 4 => {
+    let mut offset = 16;
+    let mut result = Metadata::default();
+    let mut top_level = Metadata::default();
+    let mut properties = Metadata::default();
+    while offset < end {
+        let chunk = Chunk::read(&mut file, offset, end)?;
+        match &chunk.id {
+            b"ID3 " | b"id3 " => top_level.append_id3(&mut file, &chunk),
+            b"PROP" if chunk.payload.end - chunk.payload.start >= 4 => {
                 let mut kind = [0; 4];
                 file.read_exact(&mut kind)?;
                 if &kind == b"SND " {
-                    properties = locate_id3(file, start + 4..end, false)?.0;
+                    let mut child_offset = chunk.payload.start + 4;
+                    while child_offset < chunk.payload.end {
+                        let child = Chunk::read(&mut file, child_offset, chunk.payload.end)?;
+                        if matches!(&child.id, b"ID3 " | b"id3 ") {
+                            properties.append_id3(&mut file, &child);
+                        }
+                        child_offset = child.next;
+                    }
                 }
             }
+            b"DIIN" => read_native_tags(&mut file, chunk.payload, &mut result.tags)?,
             _ => {}
         }
-        offset = end + padding;
+        offset = chunk.next;
     }
-    Ok((id3, properties))
+
+    // ID3 overrides the same native field. Root overrides PROP per field.
+    result.tags.extend(properties.tags);
+    result.tags.extend(top_level.tags);
+    result.picture = preferred_picture(top_level.picture, properties.picture);
+    result.chapters = if top_level.chapters.is_empty() {
+        properties.chapters
+    } else {
+        top_level.chapters
+    };
+    Ok(result)
 }
 
-fn read_tag(file: &mut File, range: Range<u64>) -> Result<MetadataRevision> {
-    ensure!(range.end - range.start >= 10, "truncated DSDIFF ID3 header");
-    file.seek(SeekFrom::Start(range.start))?;
-    let mut header = [0; 10];
-    file.read_exact(&mut header)?;
-    ensure!(
-        &header[..3] == b"ID3" && header[6..].iter().all(|byte| byte < &0x80),
-        "invalid DSDIFF ID3 header"
-    );
-    let size = header[6..]
-        .iter()
-        .fold(0_u32, |size, &byte| (size << 7) | u32::from(byte));
-    ensure!(
-        u64::from(size) <= range.end - range.start - 10,
-        "DSDIFF ID3 tag extends past its chunk"
-    );
-    let mut bytes = vec![0; 10 + size as usize];
-    bytes[..10].copy_from_slice(&header);
-    file.read_exact(&mut bytes[10..])?;
-    let mut metadata = MetadataBuilder::new();
-    read_id3v2(&mut BufReader::new(&bytes), &mut metadata).context("parsing DSDIFF ID3 tag")?;
-    Ok(metadata.metadata())
+fn read_native_tags(
+    file: &mut File,
+    range: Range<u64>,
+    tags: &mut BTreeMap<String, String>,
+) -> Result<()> {
+    let mut offset = range.start;
+    while offset < range.end {
+        let chunk = Chunk::read(file, offset, range.end)?;
+        let key = match &chunk.id {
+            b"DITI" => Some("title"),
+            b"DIAR" => Some("artist"),
+            _ => None,
+        };
+        if let Some(key) = key.filter(|_| chunk.payload.end - chunk.payload.start >= 4) {
+            let mut length = [0; 4];
+            file.read_exact(&mut length)?;
+            let length = u32::from_be_bytes(length);
+            if u64::from(length) <= chunk.payload.end - chunk.payload.start - 4
+                && length <= 1024 * 1024
+            {
+                let mut value = vec![0; length as usize];
+                file.read_exact(&mut value)?;
+                let text = String::from_utf8(value).unwrap_or_else(|invalid| {
+                    invalid.into_bytes().into_iter().map(char::from).collect()
+                });
+                let text = text.trim_end_matches('\0');
+                if !text.is_empty() {
+                    tags.entry(key.into()).or_insert_with(|| text.into());
+                }
+            } else {
+                tracing::warn!("Invalid DSDIFF {key} length at {offset}");
+            }
+        }
+        offset = chunk.next;
+    }
+    Ok(())
+}
+
+impl Metadata {
+    fn append_id3(&mut self, file: &mut File, chunk: &Chunk) {
+        let tag = match chunk.id3(file) {
+            Ok(tag) => tag,
+            Err(error) => {
+                tracing::warn!(offset = chunk.payload.start, %error, "Ignoring unreadable optional DSDIFF ID3 metadata");
+                return;
+            }
+        };
+        let mut fields = BTreeMap::new();
+        for frame in tag.frames() {
+            let key = match frame.id() {
+                "TIT2" => "title",
+                "TPE1" => "artist",
+                "TALB" => "album",
+                "TPE2" => "album_artist",
+                "TCOM" => "composer",
+                "TPE3" => "conductor",
+                "TCON" => "genre",
+                "TRCK" => "track",
+                "TPOS" => "disc",
+                "TYER" | "TDRC" => "date",
+                "TIT1" | "GRP1" => "grouping",
+                "TCOP" => "copyright",
+                "TPUB" => "publisher",
+                "TENC" => "encoded_by",
+                "TSRC" => "isrc",
+                "TBPM" => "bpm",
+                "TCMP" => "compilation",
+                "TSOT" => "title-sort",
+                "TSOP" => "artist-sort",
+                "TSOA" => "album-sort",
+                "TSO2" => "tso2",
+                "TSOC" => "tsoc",
+                _ => "",
+            };
+            if let Some(text) = frame.content().text_values() {
+                let key = if key.is_empty() {
+                    frame.id().to_ascii_lowercase()
+                } else {
+                    key.into()
+                };
+                let value = text.collect::<Vec<_>>().join("; ");
+                if !value.is_empty() {
+                    fields.entry(key).or_insert(value);
+                }
+            }
+        }
+        for (key, number, total) in [
+            ("track", tag.track(), tag.total_tracks()),
+            ("disc", tag.disc(), tag.total_discs()),
+        ] {
+            if let Some(number) = number {
+                let text =
+                    total.map_or_else(|| number.to_string(), |total| format!("{number}/{total}"));
+                fields.insert(key.into(), text);
+            }
+        }
+        if let Some(genre) = tag.genre_parsed() {
+            fields.insert("genre".into(), genre.into_owned());
+        }
+        if let Some(date) = tag.date_recorded() {
+            fields.insert("date".into(), date.to_string());
+        }
+
+        for comment in tag.comments() {
+            localized(
+                &mut fields,
+                "comment",
+                &comment.lang,
+                &comment.description,
+                &comment.text,
+            );
+        }
+        for lyrics in tag.lyrics() {
+            localized(
+                &mut fields,
+                "lyrics",
+                &lyrics.lang,
+                &lyrics.description,
+                &lyrics.text,
+            );
+        }
+        for text in tag.extended_texts() {
+            let key = text.description.to_lowercase();
+            if !key.is_empty() && !fields.contains_key(&key) {
+                fields
+                    .entry(format!("txxx:{key}"))
+                    .or_insert_with(|| text.value.clone());
+            }
+        }
+        for (key, value) in fields {
+            self.tags.entry(key).or_insert(value);
+        }
+
+        let picture = tag
+            .pictures()
+            .filter(|picture| !picture.data.is_empty() && picture.mime_type.starts_with("image/"))
+            .min_by_key(|picture| picture.picture_type != PictureType::CoverFront)
+            .cloned();
+        self.picture = preferred_picture(self.picture.take(), picture);
+        if self.chapters.is_empty() {
+            self.chapters.extend(tag.chapters().cloned());
+        }
+    }
+
+    pub fn stage_for_mux(&self, include_artwork: bool) -> Result<MuxMetadata> {
+        let directory = tempfile::tempdir()?;
+        let tags_file = directory.path().join("tags.ffmeta");
+        let mut output = File::create(&tags_file)?;
+        writeln!(output, ";FFMETADATA1")?;
+        for (key, value) in &self.tags {
+            if !key.starts_with("txxx:") || !self.tags.contains_key(&key[5..]) {
+                writeln!(
+                    output,
+                    "{}={}",
+                    ffmetadata_escape(key.strip_prefix("txxx:").unwrap_or(key)),
+                    ffmetadata_escape(value)
+                )?;
+            }
+        }
+        for chapter in &self.chapters {
+            if chapter.end_time <= chapter.start_time {
+                continue;
+            }
+            writeln!(
+                output,
+                "[CHAPTER]\nTIMEBASE=1/1000\nSTART={}\nEND={}",
+                chapter.start_time, chapter.end_time
+            )?;
+            if let Some(title) = chapter
+                .frames
+                .iter()
+                .find(|frame| frame.id() == "TIT2")
+                .and_then(|frame| frame.content().text())
+            {
+                writeln!(output, "title={}", ffmetadata_escape(title))?;
+            }
+        }
+        drop(output);
+        let artwork_file = self
+            .picture
+            .as_ref()
+            .filter(|_| include_artwork)
+            .map(|picture| -> Result<_> {
+                let suffix = match picture.mime_type.as_str() {
+                    "image/jpeg" | "image/jpg" => "jpg",
+                    "image/png" => "png",
+                    "image/gif" => "gif",
+                    "image/webp" => "webp",
+                    "image/bmp" => "bmp",
+                    other => return Err(anyhow!("unsupported DSDIFF artwork MIME type {other}")),
+                };
+                let path = directory.path().join(format!("cover.{suffix}"));
+                fs::write(&path, &picture.data)?;
+                Ok(path)
+            })
+            .transpose()?;
+        Ok(MuxMetadata {
+            tags_file,
+            artwork_file,
+            _directory: directory,
+        })
+    }
+}
+
+fn localized(
+    fields: &mut BTreeMap<String, String>,
+    field: &str,
+    language: &str,
+    description: &str,
+    value: &str,
+) {
+    if value.is_empty() {
+        return;
+    }
+    let language = language.to_ascii_lowercase();
+    if description.is_empty() && matches!(language.as_str(), "eng" | "und" | "xxx" | "\0\0\0" | "")
+    {
+        // Prefer a defined English value to an undefined language.
+        if language == "eng" {
+            fields.insert(field.into(), value.into());
+        } else {
+            fields.entry(field.into()).or_insert_with(|| value.into());
+        }
+    } else {
+        let key = if description.is_empty() {
+            format!("{field}-{language}")
+        } else {
+            format!("{field}-{language}:{description}")
+        };
+        fields.entry(key).or_insert_with(|| value.into());
+    }
+}
+
+fn preferred_picture(first: Option<Picture>, second: Option<Picture>) -> Option<Picture> {
+    match (first, second) {
+        (Some(first), Some(second))
+            if first.picture_type != PictureType::CoverFront
+                && second.picture_type == PictureType::CoverFront =>
+        {
+            Some(second)
+        }
+        (Some(first), _) => Some(first),
+        (None, second) => second,
+    }
+}
+
+pub struct MuxMetadata {
+    pub tags_file: PathBuf,
+    pub artwork_file: Option<PathBuf>,
+    _directory: tempfile::TempDir,
+}
+
+fn ffmetadata_escape(value: &str) -> String {
+    let mut escaped = String::new();
+    for character in value.chars() {
+        if matches!(character, '\\' | '=' | ';' | '#' | '\n') {
+            escaped.push('\\');
+        }
+        if character != '\0' {
+            escaped.push(character);
+        }
+    }
+    escaped
 }
 
 pub fn extract_artwork(input: &Path, output: &Path) -> Result<()> {
-    let id3 = read_id3(input)?;
-    let picture = id3
-        .artwork()
+    let picture = read(input)?
+        .picture
         .ok_or_else(|| anyhow!("DSDIFF file has no embedded artwork"))?;
     ensure!(
         output.canonicalize().ok().as_ref() != Some(&input.canonicalize()?),

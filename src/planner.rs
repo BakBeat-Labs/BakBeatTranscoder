@@ -377,6 +377,7 @@ fn resolve_dsd(audio: &AudioInfo, spec: &TranscodeSpec) -> Result<crate::graph::
     Ok(crate::graph::DsdConversion {
         decoder: audio.codec.clone(),
         output_layout: output_layout.to_owned(),
+        native_dsdiff_metadata: audio.detected_container.as_deref() == Some("dsdiff"),
     })
 }
 

@@ -19,9 +19,12 @@ use std::time::{Duration, Instant};
 
 use tracing::{debug, trace};
 
-use crate::adapters::{ensure_parent, measure_artifact, probe_output, ArtifactInfo, EncoderAdapter};
+use crate::adapters::{
+    ensure_parent, measure_artifact, probe_output, ArtifactInfo, EncoderAdapter,
+};
 use crate::binaries;
 use crate::codec_profile;
+use crate::dsdiff;
 use crate::error::AdapterError;
 use crate::graph::{ExecutionNode, MediaType};
 use crate::progress::EncodeProgressSample;
@@ -91,6 +94,15 @@ impl FfmpegAdapter {
         node: &ExecutionNode,
         output_path: &Path,
     ) -> Result<Vec<String>, AdapterError> {
+        self.build_args_with_mux_metadata(node, output_path, None)
+    }
+
+    fn build_args_with_mux_metadata(
+        &self,
+        node: &ExecutionNode,
+        output_path: &Path,
+        metadata: Option<&dsdiff::MuxMetadata>,
+    ) -> Result<Vec<String>, AdapterError> {
         let p = &node.params;
         let mut args: Vec<String> = Vec::new();
 
@@ -102,6 +114,17 @@ impl FfmpegAdapter {
             args.extend(["-hwaccel".into(), hwaccel.clone()]);
         }
         args.extend(["-i".into(), node.input_path.to_string_lossy().into_owned()]);
+        if let Some(metadata) = metadata {
+            args.extend([
+                "-f".into(),
+                "ffmetadata".into(),
+                "-i".into(),
+                metadata.tags_file.to_string_lossy().into_owned(),
+            ]);
+            if let Some(artwork) = &metadata.artwork_file {
+                args.extend(["-i".into(), artwork.to_string_lossy().into_owned()]);
+            }
+        }
 
         if p.media_type == MediaType::Video {
             if let Some(poster_path) = &p.poster_artwork_path {
@@ -136,15 +159,19 @@ impl FfmpegAdapter {
 
             // ASF/WMA support for embedded artwork is inconsistent across old
             // players and can make ffmpeg reject otherwise valid transcodes.
-            let dsd_artwork_supported = p.dsd_conversion.is_none()
-                || matches!(
-                    p.container.as_str(),
-                    "flac" | "mp3" | "m4a" | "mp4" | "mov" | "ipod"
-                );
-            if p.preserve_artwork && p.audio_codec != "wma" && dsd_artwork_supported {
+            let preserve_artwork = if let Some(metadata) = metadata {
+                metadata.artwork_file.is_some()
+            } else {
+                p.preserve_artwork
+                    && p.audio_codec != "wma"
+                    && (p.dsd_conversion.is_none() || dsd_artwork_container(&p.container))
+            };
+            if preserve_artwork {
                 args.extend([
                     "-map".into(),
-                    if p.dsd_conversion.is_some() {
+                    if metadata.is_some() {
+                        "2:v:0".into()
+                    } else if p.dsd_conversion.is_some() {
                         "0:v:disp:attached_pic?".into()
                     } else {
                         "0:v?".into()
@@ -165,9 +192,17 @@ impl FfmpegAdapter {
             }
         }
 
-        args.extend(["-map_metadata".into(), "0".into()]);
-        if p.dsd_conversion.is_some() {
-            args.extend(["-map_metadata".into(), "0:s:a:0".into()]);
+        if metadata.is_some() {
+            args.extend(["-map_metadata".into(), "1".into()]);
+            if p.preserve_artwork && matches!(p.container.as_str(), "m4a" | "mp4" | "mov" | "ipod")
+            {
+                args.extend(["-map_chapters".into(), "1".into()]);
+            }
+        } else {
+            args.extend(["-map_metadata".into(), "0".into()]);
+            if p.dsd_conversion.is_some() {
+                args.extend(["-map_metadata".into(), "0:s:a:0".into()]);
+            }
         }
 
         // ID3v2.3 is the most broadly compatible tag version for legacy MSC
@@ -594,7 +629,30 @@ impl FfmpegAdapter {
         // Re-encoding the audio through raw ADTS and remuxing discarded AAC
         // priming/edit-list timing and metadata, degraded audio, and let the
         // final mux choose an oversized movie timescale.
-        let args = self.build_args(node)?;
+        let mux_metadata = if node
+            .params
+            .dsd_conversion
+            .as_ref()
+            .is_some_and(|dsd| dsd.native_dsdiff_metadata)
+        {
+            let include_artwork =
+                node.params.preserve_artwork && dsd_artwork_container(&node.params.container);
+            Some(
+                dsdiff::read(&node.input_path)
+                    .and_then(|metadata| metadata.stage_for_mux(include_artwork))
+                    .map_err(|error| AdapterError::EncodeFailed {
+                        path: node.input_path.clone(),
+                        stderr: format!("preparing DSDIFF metadata: {error:#}"),
+                    })?,
+            )
+        } else {
+            None
+        };
+        let args = if let Some(metadata) = &mux_metadata {
+            self.build_args_with_mux_metadata(node, &node.output_path, Some(metadata))?
+        } else {
+            self.build_args(node)?
+        };
         if let Some(progress) = progress {
             let args = with_progress_args(args);
             self.run_ffmpeg_with_progress(
@@ -637,6 +695,10 @@ impl FfmpegAdapter {
         }
         probe_output(&node.output_path)
     }
+}
+
+fn dsd_artwork_container(container: &str) -> bool {
+    matches!(container, "flac" | "mp3" | "m4a" | "mp4" | "mov" | "ipod")
 }
 
 /// Insert `-progress pipe:1` immediately before the output path.

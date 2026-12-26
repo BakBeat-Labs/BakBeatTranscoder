@@ -1,6 +1,6 @@
 # Native DSD inspection
 
-BakBeat and BakBeat Sync can use `bbt --json probe <file>` for DSF and DSDIFF (`.dff`). BBT identifies these containers by their signatures and uses ffprobe for stream facts. BBT also reads DSDIFF ID3 metadata directly using Symphonia's ID3 decoder.
+BakBeat and BakBeat Sync can use `bbt --json probe <file>` for DSF and DSDIFF (`.dff`). BBT identifies these containers by their signatures and uses ffprobe for stream facts. BBT also reads DSDIFF ID3 metadata directly for probe, artwork extraction, and conversion through one ID3 decoder.
 
 ```json
 {
@@ -26,7 +26,7 @@ BakBeat and BakBeat Sync can use `bbt --json probe <file>` for DSF and DSDIFF (`
 
 - `dsd.sample_rate_hz` is the native number of one-bit samples per channel per second. DSD64 is 2,822,400 Hz. `dsd.compression` is `raw` for uncompressed DSF or DSDIFF and `dst` for DST-compressed DSDIFF. `codec` remains FFmpeg’s codec name.
 - `detected_container` is `dsf` or `dsdiff`. The legacy `container` field still reflects the filename extension. Existing formats keep their current fields and omit `dsd`. Native DSD leaves the generic `sample_rate_hz` and integer `bits_per_sample` null.
-- `duration_secs` uses the declared audio-stream duration when available. `tags` contains lowercased container and audio-stream tags, with container tags taking precedence. For both raw and DST-compressed DSDIFF, ID3 in the top-level form takes precedence over ID3 inside the sound properties, and both take precedence over native DIIN title and artist on matching fields. Fields absent from ID3 can still come from DIIN. `has_chapters` indicates recognized chapters.
+- `duration_secs` uses the declared audio-stream duration when available. `tags` contains lowercased container and audio-stream tags, with container tags taking precedence. For both raw and DST-compressed DSDIFF, ID3 in the top-level form takes precedence over ID3 inside the sound properties, and both take precedence over native DIIN title and artist on matching fields. Fields absent from ID3 can still come from DIIN. Track and disc totals use `number/total`, and `TCMP` is exposed as `compilation`. Unqualified comments and lyrics use the English or undefined-language, undescribed frame. Other comments and lyrics have language-qualified keys. `has_chapters` includes DSDIFF ID3 chapter frames. Malformed optional ID3 produces a warning without hiding valid stream facts.
 - `has_artwork` reports a recognized attached picture. For DSDIFF, `bbt extract-artwork` reads embedded artwork from either ID3 placement, preferring a front cover. It returns the original encoded image bytes.
 
 Probe seekable local files for header-based inspection. The DSD path disables ffprobe’s stream analysis and skips the audio payload by seeking. Headers, tags and embedded artwork are read, and ordinary I/O buffering can include some audio bytes. The operation does not validate the full audio stream. The DSD contract describes inspection only.

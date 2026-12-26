@@ -445,3 +445,135 @@ fn preserves_dsd_surround_or_downmixes_on_request() {
             .unwrap(),
     );
 }
+
+#[test]
+fn sync_conversion_uses_the_same_dff_metadata_as_probe_and_artwork_extraction() {
+    let Some(tools) = dsd_tools() else { return };
+    let temp = tempfile::tempdir().unwrap();
+    let png = hex::decode(concat!(
+        "89504e470d0a1a0a0000000d4948445200000001000000010804000000b51c0c02",
+        "0000000b4944415478da63fcff1f0003030200efe302280000000049454e44ae426082"
+    ))
+    .unwrap();
+    let apic = [b"\0image/png\0\x03\0".as_slice(), &png].concat();
+    let root_frames: &[(&[u8; 4], &[u8])] = &[
+        (b"TIT2", b"\0Edited title"),
+        (b"TPE1", b"\0Edited artist"),
+        (b"TALB", b"\0Edited album"),
+        (b"TPE2", b"\0Album artist"),
+        (b"TCOM", b"\0Composer"),
+        (b"TPE3", b"\0Conductor"),
+        (b"TRCK", b"\x003/12"),
+        (b"TPOS", b"\x002/3"),
+        (b"TYER", b"\x002026"),
+        (b"TIT1", b"\0Grouping"),
+        (b"TCON", b"\0Jazz"),
+        (b"TBPM", b"\x00103"),
+        (b"TCMP", b"\x001"),
+        (b"COMM", b"\0fra\0Other language"),
+        (b"COMM", b"\0eng\0Edited comment"),
+        (b"USLT", b"\0eng\0Edited lyrics"),
+        (b"APIC", &apic),
+        (b"TXXX", b"\0Mastering\0Edition A"),
+    ];
+    let old_tag = iff_chunk(
+        b"ID3 ",
+        &repro_id3(&[
+            (b"TCMP", b"\x000"),
+            (b"COMM", b"\0eng\0Old nested comment"),
+            (b"USLT", b"\0eng\0Old nested lyrics"),
+        ]),
+    );
+    let expected = [
+        ("title", "Edited title"),
+        ("artist", "Edited artist"),
+        ("album", "Edited album"),
+        ("album_artist", "Album artist"),
+        ("composer", "Composer"),
+        ("conductor", "Conductor"),
+        ("track", "3/12"),
+        ("disc", "2/3"),
+        ("date", "2026"),
+        ("grouping", "Grouping"),
+        ("genre", "Jazz"),
+        ("bpm", "103"),
+        ("compilation", "1"),
+        ("comment", "Edited comment"),
+        ("lyrics", "Edited lyrics"),
+    ];
+    for (dst, name) in [(false, "raw"), (true, "dst")] {
+        let mut chapter = b"ch1\0".to_vec();
+        chapter.extend_from_slice(&0_u32.to_be_bytes());
+        chapter.extend_from_slice(&150_u32.to_be_bytes());
+        chapter.extend_from_slice(&u64::MAX.to_be_bytes());
+        let mut tagged = root_frames.to_vec();
+        tagged.push((b"CHAP", &chapter));
+        let root = iff_chunk(b"ID3 ", &repro_id3(&tagged));
+        let original = dsdiff_with_id3(2_822_400, dst, false, &old_tag, &root);
+        let input = temp.path().join(format!("{name}.dff"));
+        fs::write(&input, &original).unwrap();
+        let inspected: Value = serde_json::from_slice(&success(
+            tools
+                .bbt()
+                .args(["probe", "--json"])
+                .arg(&input)
+                .output()
+                .unwrap(),
+        ))
+        .unwrap();
+        for (key, value) in expected {
+            assert_eq!(inspected["tags"][key], value, "{name}: {key}");
+        }
+        assert_eq!(inspected["tags"]["comment-fra"], "Other language");
+        assert_eq!(inspected["tags"]["txxx:mastering"], "Edition A");
+        assert!(inspected["tags"]["comment-eng"].is_null());
+        assert!(inspected["tags"]["lyrics-eng"].is_null());
+        assert_eq!(inspected["has_chapters"], true);
+
+        for (codec, container) in [("flac", "flac"), ("alac", "m4a"), ("mp3", "mp3")] {
+            let output = temp.path().join(format!("{name}.{container}"));
+            success(transcode(&tools, &input, &output, codec, container, &[]));
+            let json = probe(&tools, &output);
+            for (key, value) in expected.into_iter().take(4) {
+                let tags = json["format"]["tags"].as_object().unwrap();
+                let observed = tags.iter().find(|(name, _)| name.eq_ignore_ascii_case(key));
+                assert_eq!(
+                    observed.map(|(_, value)| value.as_str().unwrap()),
+                    Some(value),
+                    "{name}.{container}: {key}"
+                );
+            }
+            let cover = temp.path().join(format!("{name}-{container}.png"));
+            success(
+                tools
+                    .bbt()
+                    .arg("extract-artwork")
+                    .arg(&output)
+                    .arg(&cover)
+                    .output()
+                    .unwrap(),
+            );
+            assert_eq!(fs::read(cover).unwrap(), png, "{name}.{container}");
+        }
+
+        // A broken optional tag must not block inspection/decoding of valid sound data.
+        let malformed = iff_chunk(b"ID3 ", b"ID3\x03\0\0\0\0\x01\0");
+        fs::write(
+            temp.path().join("malformed.dff"),
+            dsdiff_with_id3(2_822_400, dst, false, &[], &malformed),
+        )
+        .unwrap();
+        let fallback: Value = serde_json::from_slice(&success(
+            tools
+                .bbt()
+                .args(["probe", "--json"])
+                .arg(temp.path().join("malformed.dff"))
+                .output()
+                .unwrap(),
+        ))
+        .unwrap();
+        assert_eq!(fallback["tags"]["title"], "BBT fixture");
+        assert_eq!(fallback["duration_secs"], 0.2);
+        assert_eq!(fs::read(input).unwrap(), original);
+    }
+}

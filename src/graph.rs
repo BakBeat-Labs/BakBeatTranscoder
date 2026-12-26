@@ -285,6 +285,8 @@ pub(crate) fn sample_format_for_audio_bit_depth(
 pub struct DsdConversion {
     pub decoder: String,
     pub output_layout: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub native_dsdiff_metadata: bool,
 }
 
 pub(crate) fn mp3_sample_rate_supported(rate: u32) -> bool {

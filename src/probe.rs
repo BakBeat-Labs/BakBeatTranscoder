@@ -466,12 +466,11 @@ fn probe_media_with_dsd(path: &Path, inspect_dsd: bool) -> Result<MediaInfo> {
         )?;
         let mut audio = parse_ffprobe_dsd(path, container, &json)?;
         if container == "dsdiff" {
-            let metadata = dsdiff::read_id3(path)
+            let metadata = dsdiff::read(path)
                 .with_context(|| format!("reading DSDIFF metadata in {}", path.display()))?;
-            for revision in metadata.revisions() {
-                audio.tags.extend(collect_tags_with_keys(revision.tags(), dsdiff_tag_key));
-            }
-            audio.has_artwork = metadata.artwork().is_some();
+            audio.has_artwork = metadata.picture.is_some();
+            audio.has_chapters = !metadata.chapters.is_empty();
+            audio.tags = metadata.tags;
         }
         return Ok(MediaInfo::Audio(audio));
     }
@@ -738,7 +737,10 @@ fn probe_audio_file_native(
             match probed.format.next_packet() {
                 Ok(packet) => samples += packet.dur(),
                 Err(symphonia::core::errors::Error::IoError(error))
-                    if error.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                    if error.kind() == std::io::ErrorKind::UnexpectedEof =>
+                {
+                    break
+                }
                 Err(error) => return Err(error).context("measuring ADTS audio duration"),
             }
         }
@@ -1464,17 +1466,12 @@ fn is_video_extension(path: &Path) -> bool {
 // ── Symphonia helpers ─────────────────────────────────────────────────────────
 
 fn collect_tags(tags: &[symphonia::core::meta::Tag]) -> BTreeMap<String, String> {
-    collect_tags_with_keys(tags, |tag| {
-        tag.std_key.map(std_key_name).unwrap_or_else(|| tag.key.to_lowercase())
-    })
-}
-
-fn collect_tags_with_keys(
-    tags: &[symphonia::core::meta::Tag],
-    key: impl Fn(&symphonia::core::meta::Tag) -> String,
-) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
     for tag in tags {
+        let key = tag
+            .std_key
+            .map(std_key_name)
+            .unwrap_or_else(|| tag.key.to_lowercase());
         let value = match &tag.value {
             Value::String(s) => s.clone(),
             Value::Boolean(b) => b.to_string(),
@@ -1484,27 +1481,9 @@ fn collect_tags_with_keys(
             Value::Binary(_) => continue,
             Value::Flag => "true".to_string(),
         };
-        map.entry(key(tag)).or_insert(value);
+        map.entry(key).or_insert(value);
     }
     map
-}
-
-fn dsdiff_tag_key(tag: &symphonia::core::meta::Tag) -> String {
-    // Retain the probe spellings used by existing DSDIFF consumers.
-    if tag.key == "TPUB" {
-        return "publisher".into();
-    }
-    match tag.std_key {
-        Some(StandardTagKey::ContentGroup) => "grouping".into(),
-        Some(StandardTagKey::IdentIsrc) => "isrc".into(),
-        Some(StandardTagKey::SortTrackTitle) => "title-sort".into(),
-        Some(StandardTagKey::SortArtist) => "artist-sort".into(),
-        Some(StandardTagKey::SortAlbum) => "album-sort".into(),
-        Some(StandardTagKey::SortAlbumArtist) => "tso2".into(),
-        Some(StandardTagKey::SortComposer) => "tsoc".into(),
-        Some(key) => std_key_name(key),
-        None => tag.key.to_lowercase(),
-    }
 }
 
 fn std_key_name(key: StandardTagKey) -> String {
