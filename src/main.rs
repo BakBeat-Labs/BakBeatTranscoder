@@ -8,6 +8,7 @@ mod audiobook_merge;
 mod binaries;
 mod cli;
 mod codec_profile;
+mod dsdiff;
 mod error;
 mod executor;
 mod gapless;
@@ -693,6 +694,9 @@ fn cmd_audiobook_probe(args: cli::ProbeArgs, _json: bool) -> Result<()> {
 }
 
 fn cmd_extract_artwork(args: cli::ExtractArtworkArgs) -> Result<()> {
+    if probe::detect_container(&args.input) == Some("dsdiff") {
+        return dsdiff::extract_artwork(&args.input, &args.output);
+    }
     let ffmpeg = binaries::find_ffmpeg()
         .ok_or_else(|| anyhow::anyhow!("ffmpeg not found; cannot extract artwork"))?;
     if let Some(parent) = args.output.parent() {

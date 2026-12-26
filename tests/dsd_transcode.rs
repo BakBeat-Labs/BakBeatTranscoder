@@ -116,6 +116,16 @@ fn iff_chunk(tag: &[u8; 4], payload: &[u8]) -> Vec<u8> {
 }
 
 fn dsdiff(rate: u32, dst: bool, surround: bool) -> Vec<u8> {
+    dsdiff_with_id3(rate, dst, surround, &[], &[])
+}
+
+fn dsdiff_with_id3(
+    rate: u32,
+    dst: bool,
+    surround: bool,
+    property_chunks: &[u8],
+    trailing_chunks: &[u8],
+) -> Vec<u8> {
     let mut props = b"SND ".to_vec();
     props.extend(iff_chunk(b"FS  ", &rate.to_be_bytes()));
     let channels: &[u8] = if surround {
@@ -126,12 +136,17 @@ fn dsdiff(rate: u32, dst: bool, surround: bool) -> Vec<u8> {
     props.extend(iff_chunk(b"CHNL", channels));
     let compression = if dst { b"DST " } else { b"DSD " };
     props.extend(iff_chunk(b"CMPR", compression));
+    props.extend_from_slice(property_chunks);
     let mut form = b"DSD ".to_vec();
     form.extend(iff_chunk(b"FVER", &[1, 5, 0, 0]));
     form.extend(iff_chunk(b"PROP", &props));
     form.extend(iff_chunk(
         b"DIIN",
-        &iff_chunk(b"DITI", b"\0\0\0\x0bBBT fixture"),
+        &[
+            iff_chunk(b"DITI", b"\0\0\0\x0bBBT fixture"),
+            iff_chunk(b"DIAR", b"\0\0\0\x16Original master artist"),
+        ]
+        .concat(),
     ));
     if dst {
         let mut stream = iff_chunk(b"FRTE", &[0, 0, 0, 15, 0, 75]);
@@ -166,7 +181,135 @@ fn dsdiff(rate: u32, dst: bool, surround: bool) -> Vec<u8> {
             &vec![0x69; (rate / 8 / 5 * u32::from(channels[1])) as usize],
         ));
     }
+    form.extend_from_slice(trailing_chunks);
     iff_chunk(b"FRM8", &form)
+}
+
+fn repro_id3(frames: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
+    let mut payload = Vec::new();
+    for (id, data) in frames {
+        payload.extend_from_slice(*id);
+        payload.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        payload.extend_from_slice(&[0, 0]);
+        payload.extend_from_slice(data);
+    }
+    let mut tag = b"ID3\x03\0\0".to_vec();
+    for shift in [21, 14, 7, 0] {
+        tag.push(((payload.len() >> shift) & 0x7f) as u8);
+    }
+    tag.extend(payload);
+    tag
+}
+
+#[test]
+fn dsdiff_repro_reads_root_and_property_id3_ahead_of_diin_and_extracts_apic() {
+    let Some(tools) = dsd_tools() else { return };
+    let temp = tempfile::tempdir().unwrap();
+    // Same 1x1 PNG and ID3 title/artist as the root/PROP DFF repro.
+    let png = hex::decode(concat!(
+        "89504e470d0a1a0a0000000d4948445200000001000000010804000000b51c0c02",
+        "0000000b4944415478da63fcff1f0003030200efe302280000000049454e44ae426082"
+    ))
+    .unwrap();
+    let apic = [b"\0image/png\0\x03\0".as_slice(), &png].concat();
+    let tag = repro_id3(&[
+        (b"TIT2", b"\0Edited title"),
+        (b"TPE1", b"\0Edited artist"),
+        (b"APIC", &apic),
+    ]);
+    let nested = iff_chunk(
+        b"ID3 ",
+        &repro_id3(&[
+            (b"TIT2", b"\0Older property title"),
+            (b"TALB", b"\0Property album"),
+        ]),
+    );
+    for (dst, codec) in [(false, "dsd_msbf"), (true, "dst")] {
+        for (name, props, trailing, title, artist, album, artwork) in [
+            (
+                "native-only",
+                vec![],
+                vec![],
+                "BBT fixture",
+                "Original master artist",
+                None,
+                false,
+            ),
+            (
+                "root-after",
+                vec![],
+                iff_chunk(b"ID3 ", &tag),
+                "Edited title",
+                "Edited artist",
+                None,
+                true,
+            ),
+            (
+                "root-lower",
+                vec![],
+                iff_chunk(b"id3 ", &tag),
+                "Edited title",
+                "Edited artist",
+                None,
+                true,
+            ),
+            (
+                "prop-with-diin",
+                iff_chunk(b"ID3 ", &tag),
+                vec![],
+                "Edited title",
+                "Edited artist",
+                None,
+                true,
+            ),
+            (
+                "both",
+                nested.clone(),
+                iff_chunk(b"ID3 ", &tag),
+                "Edited title",
+                "Edited artist",
+                Some("Property album"),
+                true,
+            ),
+        ] {
+            let input = temp.path().join(format!("{codec}-{name}.dff"));
+            let bytes = dsdiff_with_id3(2_822_400, dst, false, &props, &trailing);
+            fs::write(&input, &bytes).unwrap();
+            let probe: Value = serde_json::from_slice(&success(
+                tools
+                    .bbt()
+                    .args(["probe", "--json"])
+                    .arg(&input)
+                    .output()
+                    .unwrap(),
+            ))
+            .unwrap();
+            assert_eq!(probe["codec"], codec, "{name}");
+            assert_eq!(probe["dsd"]["sample_rate_hz"], 2_822_400, "{name}");
+            assert_eq!(probe["duration_secs"], 0.2, "{name}");
+            assert_eq!(probe["tags"]["title"], title, "{name}");
+            assert_eq!(probe["tags"]["artist"], artist, "{name}");
+            assert_eq!(probe["tags"]["album"].as_str(), album, "{name}");
+            assert_eq!(probe["has_artwork"], artwork, "{name}");
+
+            let output = input.with_extension("png");
+            let extracted = tools
+                .bbt()
+                .arg("extract-artwork")
+                .arg(&input)
+                .arg(&output)
+                .output()
+                .unwrap();
+            if artwork {
+                success(extracted);
+                assert_eq!(fs::read(output).unwrap(), png, "{name}");
+            } else {
+                assert!(!extracted.status.success(), "{name}");
+                assert!(!output.exists(), "{name}");
+            }
+            assert_eq!(fs::read(&input).unwrap(), bytes, "{name}");
+        }
+    }
 }
 
 #[test]

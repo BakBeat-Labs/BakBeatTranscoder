@@ -101,6 +101,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "symphonia",
+ "symphonia-metadata",
  "tempfile",
  "thiserror",
  "tracing",

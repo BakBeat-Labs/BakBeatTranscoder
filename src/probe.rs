@@ -29,6 +29,7 @@ use symphonia::core::probe::Hint;
 
 use crate::aal;
 use crate::binaries;
+use crate::dsdiff;
 use crate::mp4_aac::{self, AudiobookFacts};
 use crate::spec::TranscodeSpec;
 
@@ -463,7 +464,16 @@ fn probe_media_with_dsd(path: &Path, inspect_dsd: bool) -> Result<MediaInfo> {
             path,
             &["-v", "error", "-nofind_stream_info", "-show_chapters"],
         )?;
-        return parse_ffprobe_dsd(path, container, &json).map(MediaInfo::Audio);
+        let mut audio = parse_ffprobe_dsd(path, container, &json)?;
+        if container == "dsdiff" {
+            let metadata = dsdiff::read_id3(path)
+                .with_context(|| format!("reading DSDIFF metadata in {}", path.display()))?;
+            for revision in metadata.revisions() {
+                audio.tags.extend(collect_tags_with_keys(revision.tags(), dsdiff_tag_key));
+            }
+            audio.has_artwork = metadata.artwork().is_some();
+        }
+        return Ok(MediaInfo::Audio(audio));
     }
 
     if detected == Some("asf") {
@@ -482,7 +492,7 @@ fn probe_media_with_dsd(path: &Path, inspect_dsd: bool) -> Result<MediaInfo> {
 /// This intentionally does not consult the filename extension. It supplies only
 /// container identity; Symphonia remains the technical/metadata authority for
 /// native formats, and ffprobe remains the authority for ASF/WMA.
-fn detect_container(path: &Path) -> Option<&'static str> {
+pub(crate) fn detect_container(path: &Path) -> Option<&'static str> {
     const ASF_GUID: [u8; 16] = [
         0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62, 0xce,
         0x6c,
@@ -1454,12 +1464,17 @@ fn is_video_extension(path: &Path) -> bool {
 // ── Symphonia helpers ─────────────────────────────────────────────────────────
 
 fn collect_tags(tags: &[symphonia::core::meta::Tag]) -> BTreeMap<String, String> {
+    collect_tags_with_keys(tags, |tag| {
+        tag.std_key.map(std_key_name).unwrap_or_else(|| tag.key.to_lowercase())
+    })
+}
+
+fn collect_tags_with_keys(
+    tags: &[symphonia::core::meta::Tag],
+    key: impl Fn(&symphonia::core::meta::Tag) -> String,
+) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
     for tag in tags {
-        let key = tag
-            .std_key
-            .map(std_key_name)
-            .unwrap_or_else(|| tag.key.to_lowercase());
         let value = match &tag.value {
             Value::String(s) => s.clone(),
             Value::Boolean(b) => b.to_string(),
@@ -1469,9 +1484,27 @@ fn collect_tags(tags: &[symphonia::core::meta::Tag]) -> BTreeMap<String, String>
             Value::Binary(_) => continue,
             Value::Flag => "true".to_string(),
         };
-        map.entry(key).or_insert(value);
+        map.entry(key(tag)).or_insert(value);
     }
     map
+}
+
+fn dsdiff_tag_key(tag: &symphonia::core::meta::Tag) -> String {
+    // Retain the probe spellings used by existing DSDIFF consumers.
+    if tag.key == "TPUB" {
+        return "publisher".into();
+    }
+    match tag.std_key {
+        Some(StandardTagKey::ContentGroup) => "grouping".into(),
+        Some(StandardTagKey::IdentIsrc) => "isrc".into(),
+        Some(StandardTagKey::SortTrackTitle) => "title-sort".into(),
+        Some(StandardTagKey::SortArtist) => "artist-sort".into(),
+        Some(StandardTagKey::SortAlbum) => "album-sort".into(),
+        Some(StandardTagKey::SortAlbumArtist) => "tso2".into(),
+        Some(StandardTagKey::SortComposer) => "tsoc".into(),
+        Some(key) => std_key_name(key),
+        None => tag.key.to_lowercase(),
+    }
 }
 
 fn std_key_name(key: StandardTagKey) -> String {
