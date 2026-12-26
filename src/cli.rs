@@ -101,11 +101,11 @@ pub struct TranscodeArgs {
     pub codec: Option<String>,
 
     /// Output container (e.g. mp3, m4a, ogg, wav, asf, oma).
-    /// Defaults to the codec value when not specified.
+    /// Defaults to the codec's output container.
     #[arg(long)]
     pub container: Option<String>,
 
-    /// Output file extension. Defaults to container when not specified.
+    /// Output file extension. Defaults to the codec or container's extension.
     #[arg(long)]
     pub extension: Option<String>,
 
@@ -237,11 +237,11 @@ pub struct PlanArgs {
     pub codec: Option<String>,
 
     /// Output container (e.g. mp3, m4a, ogg, wav, asf, oma).
-    /// Defaults to the codec value when not specified.
+    /// Defaults to the codec's output container.
     #[arg(long)]
     pub container: Option<String>,
 
-    /// Output file extension. Defaults to container when not specified.
+    /// Output file extension. Defaults to the codec or container's extension.
     #[arg(long)]
     pub extension: Option<String>,
 

@@ -129,8 +129,8 @@ Useful flags:
 | --- | --- |
 | `--media audio\|video` | Requested media kind. Defaults to `audio`. |
 | `--codec <codec>` | Requested audio codec. |
-| `--container <container>` | Requested output container. Defaults to `--codec`. |
-| `--extension <extension>` | Requested file extension. Defaults to container. |
+| `--container <container>` | Requested output container. ALAC defaults to M4A, Vorbis to Ogg, and explicit PCM codecs to WAV or AIFF. |
+| `--extension <extension>` | Requested file extension. Defaults to the codec's extension when using its default container, or to the requested container. |
 | `--bitrate <kbps>` | Requested audio bitrate. |
 | `--sample-rate <hz>` | Requested audio sample rate. Omit to preserve the source rate. MP3 requires a supported rate of 48 kHz or lower. |
 | `--channels <count>` | Requested channel count. Omit to preserve source when available. |
@@ -140,7 +140,7 @@ Useful flags:
 | `--width <px>` / `--height <px>` | Requested video dimensions. Omit to preserve source when available. |
 | `--frame-rate <fps>` | Requested frame rate. Omit to preserve source when available. |
 | `--pixel-format <fmt>` | Adapter pixel format, such as `yuv420p`. |
-| `--audio-only` | Strip artwork/video/subtitle/data side streams from audio outputs. |
+| `--audio-only` | Keep the primary audio stream and tags. Discard artwork, chapters, and other streams. |
 | `--aac-priming 0` | Force zero-priming AAC-LC (inferred for `--container ipod --extension m4b`). |
 | `--no-skip` | Force an encode even if the source already matches the requested spec. |
 | `--json` | Emit NDJSON progress events on stdout. |
@@ -241,8 +241,7 @@ version are unchanged; the new fields are optional.
 New manifests declare `verification_contract: "measured_v1"`. Verification
 compares measured container, codec, sample rate, and channel count against the
 resolved output parameters, plus existing duration and zero-priming
-requirements. Bit depth is accepted as an explicit expectation but no CLI
-request exists yet; bitrate remains informational. ATRAC uses an explicit
+requirements. Explicit bit depth is also verified. Bitrate remains informational. ATRAC uses an explicit
 `verification_scope: "existence_only"` because its output format is not
 probeable; that scope checks existence and nonzero size without claiming
 technical properties were verified.
@@ -360,7 +359,8 @@ See `toolchain/README.md` and `docs/testing/toolchain.md` for details.
 Ordinary `cargo test` is development testing. It may use tools from `PATH`, and
 its results must not be described as distribution validation.
 
-Distribution validation is explicit and strict:
+Distribution validation is explicit and strict. This command runs the full
+suite on toolchains with the fixture-generating `lavfi` input device:
 
 ```bash
 BBT_DISTRIBUTION_VALIDATION=1 \
@@ -376,6 +376,10 @@ missing companions fail validation; they do not fall through to `PATH`. Media
 tests do not silently skip. The helper prints resolved paths, FFmpeg/ffprobe
 versions and build configuration, binary hashes, BBT source revision, host
 platform, and the source-built BBT executable under test.
+
+On Windows, run `scripts/build.sh` for the strict Deckard release checks and
+packaged smoke test. The [toolchain testing guide](docs/testing/toolchain.md)
+lists the Windows test targets that generate fixtures without `lavfi`.
 
 For the current macOS EmbeddedTools bundle, the invocation is (the bundle must
 also receive `atracdenc-aal` before strict validation can pass):

@@ -75,7 +75,12 @@ pub fn build_plan(
 
         on_probed(idx + 1, total, input_path, elapsed_ms);
 
-        if !force && source_info.already_matches_spec(spec) {
+        if !force
+            && source_info.already_matches_spec(spec)
+            && (spec.media_type != crate::graph::MediaType::Audio
+                || spec.preserve_artwork
+                || crate::probe::has_only_primary_audio(input_path))
+        {
             tracing::debug!(path = ?input_path, "skipping: already in target format");
             skipped_count += 1;
             continue;

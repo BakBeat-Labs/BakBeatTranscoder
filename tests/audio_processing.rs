@@ -300,3 +300,544 @@ fn flac_remux_sets_tags_and_round_trips_cover() {
     assert_eq!(stripped["artwork"], serde_json::json!([]));
     assert!(stripped["summary"]["tags"]["title"].is_null());
 }
+
+#[test]
+fn aal_to_flac_round_trips_extracted_jpeg_with_tags() {
+    let Some(tools) = Toolchain::media() else {
+        return;
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let caps = json(&tools, dir, &["capabilities"]);
+    if !tools.strict
+        && (tools.atracdenc_aal.is_none() || !has(&caps["containers"]["write_artwork"], "flac"))
+    {
+        eprintln!(
+            "[bbt-tests] SKIP JPEG extraction: selected toolchain lacks AAL or artwork support"
+        );
+        return;
+    }
+    let expected_pcm = pcm_fixture(dir);
+    transcode(&tools, dir, "source.wav", "aalp", "source.oma");
+    transcode(&tools, dir, "source.oma", "flac", "converted.flac");
+
+    // Use a real JPEG with compressed data beyond the initial format probe buffer.
+    let mut seed = 1_u32;
+    let pixels: Vec<u8> = (0..128 * 128 * 3)
+        .map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed as u8
+        })
+        .collect();
+    fs::write(dir.join("cover.rgb"), pixels).unwrap();
+    success(tools.ffmpeg().current_dir(dir).args([
+        "-v",
+        "error",
+        "-f",
+        "rawvideo",
+        "-pixel_format",
+        "rgb24",
+        "-video_size",
+        "128x128",
+        "-i",
+        "cover.rgb",
+        "-frames:v",
+        "1",
+        "-c:v",
+        "mjpeg",
+        "-threads",
+        "1",
+        "-q:v",
+        "2",
+        "-f",
+        "image2",
+        "-update",
+        "1",
+        "original.jpg",
+    ]));
+    let jpeg = fs::read(dir.join("original.jpg")).unwrap();
+    assert!(jpeg.starts_with(b"\xff\xd8\xff") && jpeg.len() > 2048);
+    success(tools.ffmpeg().current_dir(dir).args([
+        "-v",
+        "error",
+        "-i",
+        "converted.flac",
+        "-f",
+        "jpeg_pipe",
+        "-i",
+        "original.jpg",
+        "-map",
+        "0:a",
+        "-map",
+        "1:v",
+        "-c",
+        "copy",
+        "-disposition:v",
+        "attached_pic",
+        "donor.flac",
+    ]));
+    bbt(&tools, dir, &["extract-artwork", "donor.flac", "cover.jpg"]);
+    assert_eq!(fs::read(dir.join("cover.jpg")).unwrap(), jpeg);
+    bbt(
+        &tools,
+        dir,
+        &[
+            "remux",
+            "converted.flac",
+            "extracted.flac",
+            "--container",
+            "flac",
+            "--tag",
+            "title=Extracted track",
+            "--tag",
+            "artist=Fixture artist",
+            "--artwork",
+            "cover.jpg",
+        ],
+    );
+    let facts = json(&tools, dir, &["inspect-audio", "extracted.flac"]);
+    assert_eq!(facts["audio_streams"][0]["codec"], "flac");
+    assert_eq!(facts["summary"]["tags"]["title"], "Extracted track");
+    assert_eq!(facts["summary"]["tags"]["artist"], "Fixture artist");
+    assert_eq!(facts["artwork"][0]["codec"], "mjpeg");
+    assert_eq!(facts["artwork"][0]["width"], 128);
+    assert_eq!(facts["artwork"][0]["height"], 128);
+    bbt(
+        &tools,
+        dir,
+        &["extract-artwork", "extracted.flac", "restored.jpg"],
+    );
+    assert_eq!(fs::read(dir.join("restored.jpg")).unwrap(), jpeg);
+
+    let pcm = success(tools.ffmpeg().current_dir(dir).args([
+        "-v",
+        "error",
+        "-i",
+        "extracted.flac",
+        "-map",
+        "0:a:0",
+        "-c:a",
+        "pcm_s16le",
+        "-f",
+        "s16le",
+        "-",
+    ]));
+    assert_eq!(pcm.stdout, expected_pcm);
+
+    fs::copy(dir.join("source.wav"), dir.join("not-artwork.jpg")).unwrap();
+    let rejected = tools
+        .bbt()
+        .current_dir(dir)
+        .args([
+            "remux",
+            "converted.flac",
+            "rejected.flac",
+            "--container",
+            "flac",
+            "--artwork",
+            "not-artwork.jpg",
+        ])
+        .output()
+        .unwrap();
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("standalone JPEG or PNG"));
+    assert!(!dir.join("rejected.flac").exists());
+}
+
+#[test]
+fn transcode_corrects_a_mislabeled_container_and_strips_secondary_audio() {
+    let Some(tools) = Toolchain::media() else {
+        return;
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    pcm_fixture(dir);
+    success(tools.ffmpeg().current_dir(dir).args([
+        "-v",
+        "error",
+        "-i",
+        "source.wav",
+        "-c:a",
+        "flac",
+        "-f",
+        "matroska",
+        "mislabeled.flac",
+    ]));
+    bbt(
+        &tools,
+        dir,
+        &[
+            "transcode",
+            "mislabeled.flac",
+            "--codec",
+            "flac",
+            "--output-file",
+            "fixed.flac",
+            "--manifest",
+            "fixed.json",
+        ],
+    );
+    assert_eq!(
+        json(&tools, dir, &["probe", "fixed.flac", "--json"])["detected_container"],
+        "flac"
+    );
+
+    success(tools.ffmpeg().current_dir(dir).args([
+        "-v",
+        "error",
+        "-i",
+        "source.wav",
+        "-map",
+        "0:a",
+        "-map",
+        "0:a",
+        "-c:a",
+        "alac",
+        "-f",
+        "ipod",
+        "dual.m4a",
+    ]));
+    assert_eq!(
+        json(&tools, dir, &["inspect-audio", "dual.m4a"])["audio_streams"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    bbt(
+        &tools,
+        dir,
+        &[
+            "transcode",
+            "dual.m4a",
+            "--codec",
+            "alac",
+            "--container",
+            "m4a",
+            "--audio-only",
+            "--output-file",
+            "primary.m4a",
+            "--manifest",
+            "primary.json",
+        ],
+    );
+    assert_eq!(
+        json(&tools, dir, &["inspect-audio", "primary.m4a"])["audio_streams"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn audio_encoder_defaults_and_dts_probe_match_the_written_artifacts() {
+    let Some(tools) = Toolchain::media() else {
+        return;
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    pcm_fixture(dir);
+    let caps = json(&tools, dir, &["capabilities"]);
+    for (codec, extension, container) in [
+        ("alac", "m4a", "mp4"),
+        ("vorbis", "ogg", "ogg"),
+        ("pcm_s24le", "wav", "wav"),
+        ("pcm_s16be", "aiff", "aiff"),
+        ("dts", "dts", "dts"),
+    ] {
+        if !tools.strict && caps["codecs"]["encode"][codec].is_null() {
+            continue;
+        }
+        let mut args = vec![
+            "transcode",
+            "source.wav",
+            "--codec",
+            codec,
+            "--output",
+            codec,
+            "--no-skip",
+        ];
+        if codec == "dts" {
+            args.extend(["--sample-rate", "48000"]);
+        }
+        bbt(&tools, dir, &args);
+        let target = format!("{codec}/source.{extension}");
+        let facts = json(&tools, dir, &["probe", &target, "--json"]);
+        assert_eq!(facts["codec"], codec);
+        assert_eq!(facts["detected_container"], container);
+        if codec == "dts" {
+            let inspected = json(&tools, dir, &["inspect-audio", &target]);
+            assert_eq!(inspected["audio_streams"][0]["codec"], "dts");
+            bbt(&tools, dir, &["decode", &target, "dts-decoded.wav"]);
+        }
+    }
+}
+
+#[test]
+fn ogg_stream_tags_follow_audio_into_file_level_tags() {
+    let Some(tools) = Toolchain::media() else {
+        return;
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    pcm_fixture(dir);
+    let caps = json(&tools, dir, &["capabilities"]);
+    for (codec, encoder, ext) in [
+        ("vorbis", "libvorbis", "ogg"),
+        ("opus", "libopus", "opus"),
+        ("flac", "flac", "oga"),
+    ] {
+        if !tools.strict && caps["codecs"]["encode"][codec].is_null() {
+            continue;
+        }
+        let source = format!("{codec}.{ext}");
+        success(tools.ffmpeg().current_dir(dir).args([
+            "-v",
+            "error",
+            "-i",
+            "source.wav",
+            "-c:a",
+            encoder,
+            "-metadata",
+            "title=Stream title",
+            "-metadata",
+            "artist=Stream artist",
+            "-f",
+            "ogg",
+            &source,
+        ]));
+        let (target, title) = match codec {
+            "flac" => {
+                bbt(
+                    &tools,
+                    dir,
+                    &[
+                        "remux",
+                        &source,
+                        "remux.flac",
+                        "--container",
+                        "flac",
+                        "--tag",
+                        "title=Edited title",
+                    ],
+                );
+                ("remux.flac", "Edited title")
+            }
+            "vorbis" => {
+                transcode(&tools, dir, &source, "mp3", "vorbis.mp3");
+                ("vorbis.mp3", "Stream title")
+            }
+            _ => {
+                transcode(&tools, dir, &source, "flac", "opus.flac");
+                ("opus.flac", "Stream title")
+            }
+        };
+        let facts = json(&tools, dir, &["inspect-audio", target]);
+        assert_eq!(facts["summary"]["tags"]["title"], title);
+        assert_eq!(facts["summary"]["tags"]["artist"], "Stream artist");
+    }
+}
+
+#[test]
+fn aiff_and_zero_priming_aac_keep_cover_bytes_and_tags() {
+    let Some(tools) = Toolchain::media() else {
+        return;
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    pcm_fixture(dir);
+    let caps = json(&tools, dir, &["capabilities"]);
+    if !tools.strict && !has(&caps["containers"]["write_artwork"], "aiff") {
+        return;
+    }
+    assert!(has(&caps["containers"]["write_artwork"], "aiff"));
+    assert!(!has(&caps["containers"]["write_artwork"], "mov"));
+    let cover = hex::decode("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63606060f80f00010401005fe5c34b0000000049454e44ae426082").unwrap();
+    fs::write(dir.join("cover.png"), &cover).unwrap();
+    transcode(&tools, dir, "source.wav", "pcm_s16be", "plain.aiff");
+    bbt(
+        &tools,
+        dir,
+        &[
+            "remux",
+            "plain.aiff",
+            "tagged.aiff",
+            "--container",
+            "aiff",
+            "--tag",
+            "title=AIFF title",
+            "--artwork",
+            "cover.png",
+        ],
+    );
+    bbt(
+        &tools,
+        dir,
+        &["remux", "tagged.aiff", "copied.aiff", "--container", "aiff"],
+    );
+    bbt(
+        &tools,
+        dir,
+        &[
+            "transcode",
+            "tagged.aiff",
+            "--codec",
+            "pcm_s24be",
+            "--output-file",
+            "converted.aiff",
+            "--manifest",
+            "converted.json",
+            "--no-skip",
+        ],
+    );
+    for file in ["tagged.aiff", "copied.aiff", "converted.aiff"] {
+        let facts = json(&tools, dir, &["inspect-audio", file]);
+        assert_eq!(facts["summary"]["tags"]["title"], "AIFF title");
+        let extracted = format!("{file}.png");
+        bbt(&tools, dir, &["extract-artwork", file, &extracted]);
+        assert_eq!(fs::read(dir.join(extracted)).unwrap(), cover);
+    }
+
+    fs::write(
+        dir.join("chapters.txt"),
+        concat!(
+            ";FFMETADATA1\ntitle=Book\nartist=Author\n",
+            "[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=250\ntitle=Opening\n",
+            "[CHAPTER]\nTIMEBASE=1/1000\nSTART=250\nEND=500\ntitle=Closing\n",
+        ),
+    )
+    .unwrap();
+    success(tools.ffmpeg().current_dir(dir).args([
+        "-v",
+        "error",
+        "-i",
+        "source.wav",
+        "-f",
+        "ffmetadata",
+        "-i",
+        "chapters.txt",
+        "-f",
+        "png_pipe",
+        "-i",
+        "cover.png",
+        "-map",
+        "0:a",
+        "-map",
+        "2:v",
+        "-c:a",
+        "aac",
+        "-c:v",
+        "copy",
+        "-disposition:v",
+        "attached_pic",
+        "-map_metadata",
+        "1",
+        "-map_chapters",
+        "1",
+        "-f",
+        "ipod",
+        "book.m4a",
+    ]));
+    for (name, audio_only) in [("book.m4b", false), ("primary.m4b", true)] {
+        let mut args = vec![
+            "transcode",
+            "book.m4a",
+            "--codec",
+            "aac",
+            "--container",
+            "ipod",
+            "--extension",
+            "m4b",
+            "--output-file",
+            name,
+            "--manifest",
+            "book.json",
+            "--no-skip",
+        ];
+        if audio_only {
+            args.push("--audio-only");
+        }
+        bbt(&tools, dir, &args);
+        let facts = json(&tools, dir, &["inspect-audio", name]);
+        assert_eq!(facts["summary"]["tags"]["title"], "Book");
+        assert_eq!(facts["summary"]["tags"]["artist"], "Author");
+        if audio_only {
+            assert_eq!(facts["artwork"], serde_json::json!([]));
+            assert_eq!(facts["chapters"], serde_json::json!([]));
+        } else {
+            assert_eq!(facts["chapters"][0]["title"], "Opening");
+            assert_eq!(facts["chapters"][1]["title"], "Closing");
+            bbt(&tools, dir, &["extract-artwork", name, "book-cover.png"]);
+            assert_eq!(fs::read(dir.join("book-cover.png")).unwrap(), cover);
+        }
+        assert_eq!(
+            json(&tools, dir, &["audiobook-probe", name, "--json"])["priming_samples"],
+            0
+        );
+    }
+}
+
+#[test]
+fn g726_short_final_packets_and_legacy_same_container_copies_are_valid() {
+    let Some(tools) = Toolchain::media() else {
+        return;
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    pcm_fixture(dir);
+    let caps = json(&tools, dir, &["capabilities"]);
+    for (codec, muxer) in [
+        ("adpcm_g726", "g726"),
+        ("adpcm_g726le", "g726le"),
+        ("adpcm_adx", "adx"),
+        ("ra_144", "rm"),
+    ] {
+        if !tools.strict && caps["codecs"]["encode"][codec].is_null() {
+            continue;
+        }
+        let source = format!("source.{muxer}");
+        let copied = format!("copied.{muxer}");
+        let decoded = format!("decoded-{muxer}.wav");
+        let mut args = vec![
+            "transcode",
+            "source.wav",
+            "--codec",
+            codec,
+            "--output-file",
+            &source,
+            "--manifest",
+            "manifest.json",
+            "--no-skip",
+        ];
+        if codec == "ra_144" {
+            args.extend(["--sample-rate", "8000", "--channels", "1"]);
+        }
+        bbt(&tools, dir, &args);
+        let original = fs::read(dir.join(&source)).unwrap();
+        if muxer.starts_with("g726") {
+            assert_ne!(original.len() % 1020, 0);
+        }
+        bbt(
+            &tools,
+            dir,
+            &["remux", &source, &copied, "--container", muxer],
+        );
+        assert_eq!(fs::read(dir.join(&copied)).unwrap(), original);
+        bbt(&tools, dir, &["decode", &copied, &decoded]);
+        if muxer.starts_with("g726") {
+            let raw = format!("decoded-{muxer}.pcm");
+            bbt(
+                &tools,
+                dir,
+                &["remux", &decoded, &raw, "--container", "s16le"],
+            );
+            assert_eq!(
+                fs::metadata(dir.join(raw)).unwrap().len(),
+                4 * original.len() as u64
+            );
+        }
+    }
+}

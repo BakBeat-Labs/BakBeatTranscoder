@@ -103,7 +103,7 @@
     "aiff", "asf", "flac", "ipod", "matroska", "mov", "mp3", "mp4",
     "ogg", "wav", "webm", "wv"
   ],
-  "artwork_containers": ["aiff", "flac", "ipod", "mov", "mp3", "mp4"],
+  "artwork_containers": ["aiff", "flac", "ipod", "mp3", "mp4"],
   "directory_extensions": [
     "ac3", "adts", "adx", "aea", "aif", "aifc", "aiff", "alac",
     "alaw", "amr", "apac", "ape", "aptx", "aptxhd", "at3", "at9",

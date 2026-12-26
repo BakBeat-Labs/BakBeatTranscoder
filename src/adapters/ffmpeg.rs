@@ -159,7 +159,10 @@ impl FfmpegAdapter {
         // the disposition flag marks it as the front-cover attached picture
         // in the output container (ID3 APIC for MP3, covr atom for MP4/M4A).
         if p.media_type == MediaType::Audio {
-            args.extend(["-map".into(), "0:a".into()]);
+            args.extend([
+                "-map".into(),
+                if p.preserve_artwork { "0:a" } else { "0:a:0" }.into(),
+            ]);
 
             // ASF/WMA support for embedded artwork is inconsistent across old
             // players and can make ffmpeg reject otherwise valid transcodes.
@@ -210,7 +213,9 @@ impl FfmpegAdapter {
             }
         } else {
             args.extend(["-map_metadata".into(), "0".into()]);
-            if p.dsd_conversion.is_some() {
+            if p.dsd_conversion.is_some()
+                || crate::probe::detect_container(&node.input_path) == Some("ogg")
+            {
                 args.extend(["-map_metadata".into(), "0:s:a:0".into()]);
             }
         }
@@ -408,6 +413,9 @@ impl FfmpegAdapter {
             }
         } else if let Some(muxer) = audio_capabilities::profile().muxer(&p.container) {
             args.extend(["-f".into(), muxer.into()]);
+            if muxer == "aiff" {
+                args.extend(["-write_id3v2".into(), "1".into()]);
+            }
         }
 
         args.push(output_path.to_string_lossy().into_owned());
@@ -715,7 +723,7 @@ impl FfmpegAdapter {
 }
 
 fn dsd_artwork_container(container: &str) -> bool {
-    matches!(container, "flac" | "mp3" | "m4a" | "mp4" | "mov" | "ipod")
+    matches!(container, "flac" | "mp3" | "m4a" | "mp4" | "ipod")
 }
 
 /// Insert `-progress pipe:1` immediately before the output path.
@@ -954,18 +962,36 @@ fn build_zero_priming_ipod_mux_args(node: &ExecutionNode, stripped_adts: &Path) 
         "-y".to_string(),
         "-i".to_string(),
         stripped_adts.to_string_lossy().into_owned(),
+        "-i".to_string(),
+        node.input_path.to_string_lossy().into_owned(),
         "-map".to_string(),
         "0:a:0".to_string(),
         "-c".to_string(),
         "copy".to_string(),
-        "-vn".to_string(),
         "-sn".to_string(),
         "-dn".to_string(),
+        "-map_metadata".to_string(),
+        "1".to_string(),
+    ];
+    if crate::probe::detect_container(&node.input_path) == Some("ogg") {
+        args.extend(["-map_metadata".into(), "1:s:a:0".into()]);
+    }
+    if p.preserve_artwork {
+        args.extend([
+            "-map".into(),
+            "1:v:disp:attached_pic?".into(),
+            "-disposition:v".into(),
+            "attached_pic".into(),
+        ]);
+    } else {
+        args.push("-vn".into());
+    }
+    args.extend([
         "-map_chapters".to_string(),
-        "-1".to_string(),
+        if p.preserve_artwork { "1" } else { "-1" }.into(),
         "-f".to_string(),
         "ipod".to_string(),
-    ];
+    ]);
     if let Some(movflags) = &p.movflags {
         args.extend(["-movflags".to_string(), movflags.clone()]);
     } else {
@@ -1129,7 +1155,7 @@ mod tests {
             .build_args(&audio_node_with_artwork("mp3", "mp3", false))
             .unwrap();
 
-        assert!(args.windows(2).any(|w| w[0] == "-map" && w[1] == "0:a"));
+        assert!(args.windows(2).any(|w| w[0] == "-map" && w[1] == "0:a:0"));
         assert!(!args
             .windows(2)
             .any(|w| w[0] == "-map" && w[1] == "0:v:disp:attached_pic?"));

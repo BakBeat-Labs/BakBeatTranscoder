@@ -277,6 +277,9 @@ impl MediaInfo {
             }
             (MediaInfo::Audio(a), MediaType::Audio) => {
                 if !a.codec.eq_ignore_ascii_case(&spec.audio_codec)
+                    || !a.detected_container.as_deref().is_some_and(|actual| {
+                        crate::verifier::container_matches(&spec.container, &spec.extension, actual)
+                    })
                     || spec
                         .sample_rate_hz
                         .is_some_and(|rate| a.sample_rate_hz != Some(rate))
@@ -293,7 +296,7 @@ impl MediaInfo {
                     || spec.audio_block_size.is_some()
                     || spec.audio_profile.is_some()
                     || spec.movflags.is_some()
-                    || (a.has_artwork && !spec.preserve_artwork)
+                    || (!spec.preserve_artwork && (a.has_artwork || a.has_chapters))
                 {
                     return false;
                 }
@@ -564,6 +567,17 @@ pub(crate) fn detect_container(path: &Path) -> Option<&'static str> {
     if header.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
         return Some("matroska");
     }
+    if matches!(
+        header.get(..4),
+        Some(
+            [0x7f, 0xfe, 0x80, 0x01]
+                | [0xfe, 0x7f, 0x01, 0x80]
+                | [0x1f, 0xff, 0xe8, 0x00]
+                | [0xff, 0x1f, 0x00, 0xe8]
+        )
+    ) {
+        return Some("dts");
+    }
     if is_mp3_frame_sync(header) {
         return Some("mp3");
     }
@@ -624,6 +638,10 @@ pub fn probe_audio_file(path: &Path) -> Result<AudioInfo> {
         ));
     }
     let detected = detect_container(path);
+    if detected == Some("dts") {
+        return run_ffprobe_json_with_options(path, &["-f", "dts"])
+            .and_then(|details| parse_ffprobe_audio(path, &details));
+    }
     if let Some(format) = raw_audio_hint(path).filter(|_| detected.is_none()) {
         return run_ffprobe_json_with_options(path, &["-f", format])
             .and_then(|details| parse_ffprobe_audio(path, &details));
@@ -1105,6 +1123,21 @@ fn probe_atrac_file(path: &Path, container: &str) -> Result<AudioInfo> {
 
 fn run_ffprobe_json(path: &Path) -> Result<serde_json::Value> {
     run_ffprobe_json_with_options(path, &[])
+}
+
+pub(crate) fn has_only_primary_audio(path: &Path) -> bool {
+    run_ffprobe_json_with_options(
+        path,
+        &[
+            "-format_whitelist",
+            &crate::audio_capabilities::profile().input_whitelist(),
+        ],
+    )
+    .is_ok_and(|details| {
+        details["streams"].as_array().is_some_and(
+            |streams| matches!(streams.as_slice(), [stream] if stream["codec_type"] == "audio"),
+        ) && details["chapters"].as_array().is_some_and(Vec::is_empty)
+    })
 }
 
 pub(crate) fn run_ffprobe_json_with_options(
@@ -1746,7 +1779,11 @@ mod tests {
         MediaInfo::Audio(AudioInfo {
             path: format!("/tmp/x.{container}").into(),
             container: container.into(),
-            detected_container: None,
+            detected_container: Some(if matches!(container, "m4a" | "m4b") {
+                "mp4".into()
+            } else {
+                container.into()
+            }),
             codec: codec.into(),
             sample_rate_hz: Some(rate),
             channels: Some(channels),

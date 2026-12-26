@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -92,12 +93,69 @@ fn input_options(source: &AudioInputArgs) -> Result<Vec<String>> {
         );
         options.extend(["-code_size".into(), size.to_string()]);
     }
+    if matches!(format, Some("g726" | "g726le")) {
+        // The raw demuxer marks every short final packet corrupt. A final group
+        // of complete, byte-aligned G.726 codes is valid at any packet length.
+        let bytes = fs::metadata(&source.input)?.len();
+        let group = match source.input_code_size.unwrap_or(4) {
+            3 => 3,
+            5 => 5,
+            _ => 1,
+        };
+        ensure!(
+            bytes > 0 && bytes % group == 0,
+            "raw G.726 input does not contain complete byte-aligned code groups"
+        );
+    }
     Ok(options)
 }
 
 fn inspect_streams(path: &Path, options: &[String]) -> Result<Value> {
     let options: Vec<_> = options.iter().map(String::as_str).collect();
     probe::run_ffprobe_json_with_options(path, &options)
+}
+
+fn artwork_input_options(path: &Path) -> Result<[String; 4]> {
+    let invalid = || {
+        format!(
+            "artwork must be a standalone JPEG or PNG file: {}",
+            path.display()
+        )
+    };
+    let mut signature = [0_u8; 8];
+    File::open(path)?
+        .read_exact(&mut signature)
+        .with_context(&invalid)?;
+    let (format, codec) = match &signature {
+        b"\x89PNG\r\n\x1a\n" => ("png_pipe", "png"),
+        // SOF55 (0xf7) marks JPEG-LS.
+        [0xff, 0xd8, 0xff, marker, ..] if *marker != 0xf7 => ("jpeg_pipe", "mjpeg"),
+        _ => bail!("{}", invalid()),
+    };
+
+    // Filename-based probing can select image2, which interprets sequences and
+    // glob patterns. Force the single-file demuxer for both probe and remux.
+    let options = [
+        "-format_whitelist".into(),
+        format.into(),
+        "-f".into(),
+        format.into(),
+    ];
+    let details = inspect_streams(path, &options)?;
+    let mut pictures = streams(&details);
+    ensure!(
+        details["format"]["format_name"] == format
+            && pictures.next().is_some_and(|stream| {
+                stream["codec_type"] == "video"
+                    && stream["codec_name"] == codec
+                    && stream["width"].as_u64().is_some_and(|width| width > 0)
+                    && stream["height"].as_u64().is_some_and(|height| height > 0)
+            })
+            && pictures.next().is_none(),
+        "{}",
+        invalid()
+    );
+    Ok(options)
 }
 
 fn streams(info: &Value) -> impl Iterator<Item = &Value> {
@@ -207,10 +265,18 @@ pub fn inspect(source: &AudioInputArgs) -> Result<()> {
     Ok(())
 }
 
-fn ffmpeg() -> Result<(PathBuf, Command)> {
+fn ffmpeg(options: &[String]) -> Result<(PathBuf, Command)> {
     let binary = binaries::find_ffmpeg().context("FFmpeg is missing from the BBT installation")?;
     let mut command = Command::new(&binary);
-    command.args(["-hide_banner", "-nostdin", "-v", "error", "-xerror", "-y"]);
+    command.args(["-hide_banner", "-nostdin", "-v", "error", "-y"]);
+    if options
+        .windows(2)
+        .any(|pair| pair[0] == "-f" && matches!(pair[1].as_str(), "g726" | "g726le"))
+    {
+        command.args(["-max_error_rate", "0"]);
+    } else {
+        command.arg("-xerror");
+    }
     Ok((binary, command))
 }
 
@@ -329,7 +395,7 @@ pub fn decode(args: &DecodeArgs, json_output: bool) -> Result<()> {
 }
 
 fn decode_pcm(path: &Path, options: &[String], args: &DecodeArgs, wav: &Path) -> Result<()> {
-    let (_, mut command) = ffmpeg()?;
+    let (_, mut command) = ffmpeg(options)?;
     input(&mut command, path, options);
     command.args([
         "-map",
@@ -370,7 +436,7 @@ pub fn remux(args: &RemuxArgs, json_output: bool) -> Result<()> {
             args.container
         )
     })?;
-    let (binary, mut command) = ffmpeg()?;
+    let (binary, mut command) = ffmpeg(&options)?;
     ensure!(
         listing(&binary, "-muxers", 'E')?.contains(muxer),
         "this BBT installation cannot write {muxer}; see bbt capabilities"
@@ -401,24 +467,18 @@ pub fn remux(args: &RemuxArgs, json_output: bool) -> Result<()> {
     input(&mut command, &path, &options);
     if let Some(image) = &args.artwork {
         let image = local_file(image)?;
-        let image_options = ["-format_whitelist".into(), "jpeg_pipe,png_pipe".into()];
-        let image_details = inspect_streams(&image, &image_options)?;
-        ensure!(
-            streams(&image_details).next().is_some_and(|stream| {
-                matches!(stream["codec_name"].as_str(), Some("mjpeg" | "png"))
-            }) && matches!(
-                image_details["format"]["format_name"].as_str(),
-                Some("jpeg_pipe" | "png_pipe")
-            ),
-            "artwork must be a standalone JPEG or PNG file: {}",
-            image.display()
-        );
-        input(&mut command, &image, &image_options);
+        input(&mut command, &image, &artwork_input_options(&image)?);
     }
     let selector = args
         .stream
         .map_or_else(|| "0:a".into(), |index| format!("0:a:{index}"));
     command.args(["-map", &selector, "-c", "copy", "-map_metadata", "0"]);
+    if details["format"]["format_name"] == "ogg" {
+        command.args([
+            "-map_metadata",
+            &format!("0:s:a:{}", args.stream.unwrap_or(0)),
+        ]);
+    }
     if args.artwork.is_some() {
         command.args(["-map", "1:v:0", "-disposition:v", "attached_pic"]);
     } else if writes_artwork && !args.remove_artwork {
@@ -444,10 +504,27 @@ pub fn remux(args: &RemuxArgs, json_output: bool) -> Result<()> {
     if muxer == "mp3" {
         command.args(["-id3v2_version", "3"]);
     }
+    if muxer == "aiff" {
+        command.args(["-write_id3v2", "1"]);
+    }
     let temp = tempfile::tempdir_in(destination_parent(&args.output)?)?;
     let staged = temp.path().join("remuxed");
     command.args(["-f", muxer]).arg(&staged);
-    run(&mut command, "remux audio", &path)?;
+    if streams(&details).count() == 1
+        && args.tags.is_empty()
+        && args.artwork.is_none()
+        && details["format"]["format_name"] == muxer
+        && matches!(
+            (muxer, stream_codec(source_audio[0])),
+            ("adx", "adpcm_adx") | ("rm", "ra_144")
+        )
+    {
+        // Packet-copy on these muxers drops the ADX header or creates invalid
+        // RealAudio timestamps. A single-stream file already has the requested shape.
+        fs::copy(&path, &staged)?;
+    } else {
+        run(&mut command, "remux audio", &path)?;
+    }
     let selected: Vec<_> = args
         .stream
         .map_or_else(|| source_audio.clone(), |idx| vec![source_audio[idx]]);
@@ -464,9 +541,24 @@ pub fn remux(args: &RemuxArgs, json_output: bool) -> Result<()> {
                 .and_then(|value| value.try_into().ok()),
             input_code_size: None,
         })?
+    } else if matches!(muxer, "aptx" | "aptx_hd" | "g726" | "g726le")
+        && details["format"]["format_name"] == muxer
+    {
+        options
     } else if matches!(
         muxer,
-        "oma" | "aea" | "aptx" | "aptx_hd" | "g722" | "g726" | "g726le" | "mlp" | "sbc" | "truehd"
+        "adx"
+            | "rm"
+            | "oma"
+            | "aea"
+            | "aptx"
+            | "aptx_hd"
+            | "g722"
+            | "g726"
+            | "g726le"
+            | "mlp"
+            | "sbc"
+            | "truehd"
     ) {
         vec!["-f".into(), muxer.into()]
     } else {
@@ -519,7 +611,7 @@ pub fn extract_artwork(args: &ExtractArtworkArgs) -> Result<()> {
             .find(|stream| probe::stream_is_attached_pic(stream))
             .and_then(|stream| stream["index"].as_u64())
             .context("input has no embedded artwork")?;
-        let (_, mut command) = ffmpeg()?;
+        let (_, mut command) = ffmpeg(&options)?;
         input(&mut command, &path, &options);
         command
             .args([

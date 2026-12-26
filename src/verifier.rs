@@ -764,7 +764,7 @@ fn integer_bit_depth_applicable(codec: &str) -> bool {
     )
 }
 
-fn container_matches(container: &str, extension: &str, actual: &str) -> bool {
+pub(crate) fn container_matches(container: &str, extension: &str, actual: &str) -> bool {
     let container = container.to_ascii_lowercase();
     let extension = extension.to_ascii_lowercase();
     let actual = actual.to_ascii_lowercase();

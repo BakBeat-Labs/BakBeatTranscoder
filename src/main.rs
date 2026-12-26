@@ -843,9 +843,9 @@ fn resolve_transcode_spec(
     let output = audio_capabilities::output(codec);
     let default_container = match codec {
         "atrac3p" | "aal3" | "aalp" => "oma",
-        "atrac1" | "atrac3" | "mp3" | "aac" | "flac" | "vorbis" | "opus" | "wma" | "alac"
-        | "wav" | "pcm_s16le" | "pcm_s16be" | "pcm_s24le" | "pcm_s32le" | "pcm_f32le"
-        | "adpcm_ima_amv" => codec,
+        "atrac1" | "atrac3" | "mp3" | "aac" | "flac" | "opus" | "wma" | "wav" | "adpcm_ima_amv" => {
+            codec
+        }
         other => output
             .map(|target| target.container.as_str())
             .unwrap_or(other),

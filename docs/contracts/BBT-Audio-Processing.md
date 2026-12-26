@@ -70,10 +70,21 @@ null. Existing `probe --json` fields retain their meanings.
 one audio stream. A destination that cannot carry the selected streams returns
 a mux error. Use `transcode` to change their codec. To remove a tag, pass
 `--tag KEY=`. Use `--remove-artwork` to remove the cover. JPEG and PNG
-are accepted for artwork. BBT checks explicit tag and artwork changes before
-publishing the output. `decode` and `remux` require a new destination and
-emit `{"output":"…"}` with `--json`. Failures exit nonzero with diagnostics
-on stderr.
+are accepted for artwork. BBT identifies standalone JPEG and PNG files from
+their headers and uses single-file readers. BBT checks explicit tag and
+artwork changes before publishing the output. AIFF writes covers in an ID3
+chunk. For an AAC file with a cover, use MP4 or M4A as the destination.
+`decode` and `remux` require a
+new destination and emit `{"output":"…"}` with `--json`. Failures exit nonzero
+with diagnostics on stderr.
+
+An unchanged, single-stream ADX or RealAudio 14.4 file can be copied into a
+new file of the same format. BBT preserves the ADX header and RealAudio
+timestamps by copying the complete file in that case.
+
+Transcoding Ogg audio into a container with file-level tags carries over
+the primary audio stream's tags. Zero-priming AAC preserves source tags
+and keeps supported chapters and artwork unless `--audio-only` is set.
 
 Headerless PCM requires `--input-container`, `--input-sample-rate`, and
 `--input-channels` on `inspect-audio`, `decode`, and `remux`. Headerless

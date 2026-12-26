@@ -221,8 +221,8 @@ The Deckard production FFmpeg is intentionally built without `lavfi` and the
 test source filters (`sine`, `testsrc`, `aevalsrc`, `noise`). On Windows the
 full lavfi-fixture integration suite is therefore not run against the
 distribution; the build runs the unit test suite (excluding the one unit test
-that generates an AAC fixture through `lavfi`), the audio processing and DSD
-integration tests, and the packaged distribution smoke test below. These
+that generates an AAC fixture through `lavfi`), the audio processing, DSD, and
+AMV integration tests, and the packaged distribution smoke test below. These
 tests select the bundled executables and DLLs.
 
 The Windows NetMD driver helper can be reused from a previously built

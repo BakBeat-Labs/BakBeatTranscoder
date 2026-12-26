@@ -231,10 +231,7 @@ def main() -> int:
                     shutil.rmtree(destination)
                 shutil.copytree(extra_dir, destination)
 
-        try:
-            run(["git", "archive", "--format=tar.gz", "-o", str(sources / "bbt-source.tar.gz"), "HEAD"])
-        except subprocess.CalledProcessError:
-            print("warning: bbt source archive unavailable (not a git checkout)", file=sys.stderr)
+        run(["git", "archive", "--format=tar.gz", "-o", str(sources / "bbt-source.tar.gz"), "HEAD"])
         (sources / "SOURCE-MANIFEST.json").write_text(json.dumps(manifest, indent=2) + "\n")
         instructions = [
             "BakBeat toolchain corresponding source",

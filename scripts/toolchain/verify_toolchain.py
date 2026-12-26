@@ -830,6 +830,7 @@ def main() -> int:
     parser.add_argument("--atracdenc")
     parser.add_argument("--atracdenc-aal")
     parser.add_argument("--bbt")
+    parser.add_argument("--bbt-version", help="expected Cargo package version of the staged BBT")
     parser.add_argument("--dist-dir")
     parser.add_argument("--json-out")
     parser.add_argument("--manifest-only", action="store_true")
@@ -894,6 +895,11 @@ def main() -> int:
             )
         if args.bbt:
             report["bbt"] = inspect_bbt(Path(args.bbt), manifest, args.platform, dist_dir)
+        if args.bbt_version:
+            expected_version = f"bbt {args.bbt_version}"
+            actual_version = report.get("bbt", {}).get("version")
+            if actual_version != expected_version:
+                fail(f"staged BBT version {actual_version!r}, expected {expected_version!r}")
         if platform.system() == "Windows" and args.platform == "windows-x86_64":
             report["windows_runtime_layout"] = verify_windows_runtime_layout(
                 dist_dir, manifest, args.platform

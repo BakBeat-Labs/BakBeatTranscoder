@@ -634,6 +634,17 @@ fi
 echo "host: $host_os-$host_arch  platform: $platform  archive: $archive"
 echo "repo: $repo_owner_repo"
 
+if [[ "$validate" -eq 1 ]]; then
+  if ! git diff --quiet HEAD --; then
+    echo "error: commit tracked source changes before the validated build so the source archive and binaries agree" >&2
+    exit 1
+  fi
+  bbt_version="$(cargo metadata --locked --no-deps --format-version 1 | py -c '
+import json, sys
+print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "bakbeat-transcoder"))
+')"
+fi
+
 build_unit ffmpeg
 build_unit atracdenc
 build_unit aal
@@ -678,6 +689,7 @@ if [[ "$validate" -eq 1 ]]; then
     --atracdenc "dist/atracdenc$exe" \
     --atracdenc-aal "dist/atracdenc-aal$exe" \
     --bbt "dist/bbt$exe" \
+    --bbt-version "$bbt_version" \
     --json-out dist/toolchain-verification.json
 
   echo ""
@@ -692,12 +704,13 @@ if [[ "$validate" -eq 1 ]]; then
   if [[ "$host_os" == "windows" ]]; then
     # The Deckard production FFmpeg is intentionally built without lavfi and
     # test source filters (sine/testsrc/aevalsrc/noise). Run the unit test suite
-    # (excluding the one unit test that generates an AAC fixture via lavfi),
-    # and the DSD integration tests, which generate fixtures without lavfi.
+    # (excluding the one unit test that generates an AAC fixture via lavfi)
+    # and the audio, DSD and AMV integration tests that generate raw fixtures.
     cargo test --locked --bin bbt -- --nocapture \
       --skip probe::tests::verify_rejects_native_ffmpeg_aac_priming
     cargo test --locked --test dsd_transcode
     cargo test --locked --test audio_processing -- --nocapture
+    cargo test --locked --test amv_transcode -- --nocapture
   else
     cargo test --locked -- --nocapture
   fi
@@ -714,7 +727,7 @@ if [[ "$validate" -eq 1 ]]; then
   py scripts/toolchain/fetch_sources.py "${fetch_args[@]}"
   if [[ "$host_os" == "windows" ]]; then
     mkdir -p dist/SOURCE
-    cp source-dist/*.tar.gz dist/SOURCE/
+    cp "source-dist/bbt-toolchain-$(lock profile)-$platform-SOURCE.tar.gz" dist/SOURCE/
   fi
 
   echo ""
