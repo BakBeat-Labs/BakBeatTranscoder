@@ -331,6 +331,7 @@ PY
       find patches -name 'ffmpeg*.patch' -type f -print0 | sort -z | hashfiles
       py scripts/toolchain/recipe_digest.py ffmpeg "$platform" scripts/toolchain/build_ffmpeg.sh
       if [[ "$host_os" == "windows" ]]; then
+        hashfile patches/deckard-windows-enable-ffmetadata.patch
         local deckard
         deckard="$(deckard_ffmpeg_out)"
         if [[ -n "$deckard" && -f "$deckard/BUILD_INFO.txt" ]]; then
@@ -471,8 +472,9 @@ reuse_local_deckard_ffmpeg() {
   local demuxers
   demuxers="$("$src/bin/ffprobe.exe" -hide_banner -demuxers)" || return 1
   if ! grep -Eq '^[[:space:]]*D[[:space:]]+dsf[[:space:]]' <<< "$demuxers" \
-     || ! grep -Eq '^[[:space:]]*D[[:space:]]+iff[[:space:]]' <<< "$demuxers"; then
-    echo "error: Deckard ffprobe.exe lacks the locked DSF and IFF demuxers: $src" >&2
+     || ! grep -Eq '^[[:space:]]*D[[:space:]]+iff[[:space:]]' <<< "$demuxers" \
+     || ! grep -Eq '^[[:space:]]*D[[:space:]]+ffmetadata[[:space:]]' <<< "$demuxers"; then
+    echo "error: Deckard ffprobe.exe lacks a required demuxer (DSF, IFF, or FFmetadata): $src" >&2
     return 1
   fi
   rm -rf ffmpeg-dist && mkdir -p ffmpeg-dist

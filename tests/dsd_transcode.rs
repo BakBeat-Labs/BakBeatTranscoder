@@ -52,6 +52,7 @@ fn probe(tools: &Toolchain, path: &Path) -> Value {
                 "error",
                 "-show_format",
                 "-show_streams",
+                "-show_chapters",
                 "-of",
                 "json",
             ])
@@ -506,6 +507,11 @@ fn sync_conversion_uses_the_same_dff_metadata_as_probe_and_artwork_extraction() 
         chapter.extend_from_slice(&0_u32.to_be_bytes());
         chapter.extend_from_slice(&150_u32.to_be_bytes());
         chapter.extend_from_slice(&u64::MAX.to_be_bytes());
+        let title = b"\0First chapter";
+        chapter.extend_from_slice(b"TIT2");
+        chapter.extend_from_slice(&(title.len() as u32).to_be_bytes());
+        chapter.extend_from_slice(&[0, 0]);
+        chapter.extend_from_slice(title);
         let mut tagged = root_frames.to_vec();
         tagged.push((b"CHAP", &chapter));
         let root = iff_chunk(b"ID3 ", &repro_id3(&tagged));
@@ -534,13 +540,27 @@ fn sync_conversion_uses_the_same_dff_metadata_as_probe_and_artwork_extraction() 
             let output = temp.path().join(format!("{name}.{container}"));
             success(transcode(&tools, &input, &output, codec, container, &[]));
             let json = probe(&tools, &output);
-            for (key, value) in expected.into_iter().take(4) {
+            let fields = if container == "flac" {
+                expected.len()
+            } else {
+                4
+            };
+            for (key, value) in expected.into_iter().take(fields) {
                 let tags = json["format"]["tags"].as_object().unwrap();
                 let observed = tags.iter().find(|(name, _)| name.eq_ignore_ascii_case(key));
                 assert_eq!(
                     observed.map(|(_, value)| value.as_str().unwrap()),
                     Some(value),
                     "{name}.{container}: {key}"
+                );
+            }
+            if container == "m4a" {
+                let chapters = json["chapters"].as_array().unwrap();
+                assert_eq!(chapters.len(), 1, "{name}.{container}");
+                assert_eq!(chapters[0]["start_time"], "0.000000", "{name}.{container}");
+                assert_eq!(
+                    chapters[0]["tags"]["title"], "First chapter",
+                    "{name}.{container}"
                 );
             }
             let cover = temp.path().join(format!("{name}-{container}.png"));

@@ -1,0 +1,11 @@
+diff --git a/scripts/build_win64_msvc.ps1 b/scripts/build_win64_msvc.ps1
+--- a/scripts/build_win64_msvc.ps1
++++ b/scripts/build_win64_msvc.ps1
+@@ -317,6 +317,7 @@
+     if ($isBakBeat) {
+         $profileCfgArgs = @(
+             "--enable-gpl",
++            "--enable-demuxer=ffmetadata",
+             "--enable-version3",
+             "--enable-libx264",
+             "--enable-libx265",

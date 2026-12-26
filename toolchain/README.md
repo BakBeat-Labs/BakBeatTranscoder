@@ -77,7 +77,10 @@ scripts/build.sh --no-validate        # dev only: skip strict validation
   layout and bundles the FFmpeg DLLs plus the required MSVC runtime DLLs
   (`vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll`). The Windows
   platform override and dependency pins are recorded in
-  `toolchain/toolchain.lock.json`; macOS/Linux keep the existing configuration.
+  `toolchain/toolchain.lock.json`. Apply the recorded Windows patch to the
+  pinned Deckard checkout before running the MSVC build with `-CodecProfile BakBeat`.
+  It enables the FFmetadata input BBT uses to carry DSDIFF tags and chapters
+  into the converted file.
 - The Windows NetMD helper can be reused from a previously built distribution
   with `BBT_NETMD_REUSE_DIR` when the WDK 8.0 redistributable components needed
   by libwdi are unavailable locally.

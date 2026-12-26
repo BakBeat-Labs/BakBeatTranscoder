@@ -394,6 +394,9 @@
     "windows-x86_64": {
       "build": "source",
       "ffmpeg": "ffmpeg",
+      "patches": [
+        "patches/deckard-windows-enable-ffmetadata.patch"
+      ],
       "ffmpeg_override": {
         "version": "9.1-deckard-p9.2",
         "source": "https://github.com/Mainframe79/deckard-ffmpeg.git",
@@ -468,6 +471,7 @@
           "--enable-bsf=h264_mp4toannexb,hevc_mp4toannexb,aac_adtstoasc,av1_frame_split,av1_frame_merge,extract_extradata,filter_units,vp9_superframe,av1_metadata,h264_metadata,hevc_metadata",
           "--enable-filter=scale,fps,trim,setpts,split,palettegen,paletteuse,format,aformat,anull,null,buffer,buffersink,abuffer,abuffersink,crop,aresample,setparams,atrim,asetpts",
           "--enable-gpl",
+          "--enable-demuxer=ffmetadata",
           "--enable-version3",
           "--enable-libx264",
           "--enable-libx265",
@@ -495,6 +499,7 @@
           "--enable-ffmpeg",
           "--enable-ffprobe",
           "--enable-gpl",
+          "--enable-demuxer=ffmetadata",
           "--enable-version3",
           "--enable-libx264",
           "--enable-libx265",
