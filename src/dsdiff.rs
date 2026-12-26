@@ -20,6 +20,8 @@ pub struct Metadata {
     pub tags: BTreeMap<String, String>,
     pub picture: Option<Picture>,
     pub chapters: Vec<Chapter>,
+    raw_payload_bytes: Option<u64>,
+    dst_duration_secs: Option<f64>,
 }
 
 struct Chunk {
@@ -112,6 +114,21 @@ pub fn read(path: &Path) -> Result<Metadata> {
                 }
             }
             b"DIIN" => read_native_tags(&mut file, chunk.payload, &mut result.tags)?,
+            b"DSD " => result.raw_payload_bytes = Some(chunk.payload.end - chunk.payload.start),
+            b"DST " if chunk.payload.end - chunk.payload.start >= 18 => {
+                let frame_info = Chunk::read(&mut file, chunk.payload.start, chunk.payload.end)?;
+                if &frame_info.id == b"FRTE"
+                    && frame_info.payload.end - frame_info.payload.start >= 6
+                {
+                    let mut data = [0; 6];
+                    file.read_exact(&mut data)?;
+                    let frames = u32::from_be_bytes(data[..4].try_into()?);
+                    let rate = u16::from_be_bytes(data[4..].try_into()?);
+                    if frames > 0 && rate > 0 {
+                        result.dst_duration_secs = Some(f64::from(frames) / f64::from(rate));
+                    }
+                }
+            }
             _ => {}
         }
         offset = chunk.next;
@@ -168,6 +185,13 @@ fn read_native_tags(
 }
 
 impl Metadata {
+    pub fn duration_secs(&self, bit_rate: u64) -> Option<f64> {
+        self.dst_duration_secs.or_else(|| {
+            let bytes = self.raw_payload_bytes.filter(|&bytes| bytes > 0)?;
+            (bit_rate > 0).then_some(bytes as f64 * 8.0 / bit_rate as f64)
+        })
+    }
+
     fn append_id3(&mut self, file: &mut File, chunk: &Chunk) {
         let tag = match chunk.id3(file) {
             Ok(tag) => tag,

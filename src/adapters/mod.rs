@@ -130,19 +130,28 @@ pub(crate) fn measure_artifact(
         });
     }
 
-    let info = crate::probe::probe_artifact_media(path, exact_adts_duration)
-        .map_err(|error| AdapterError::DecodeFailed {
+    let info = crate::probe::probe_artifact_media(path, exact_adts_duration).map_err(|error| {
+        AdapterError::DecodeFailed {
             path: path.to_path_buf(),
             stderr: error.to_string(),
-        })?;
+        }
+    })?;
+    if let crate::probe::MediaInfo::Audio(audio) = &info {
+        if !audio.sample_rate_hz.is_some_and(|rate| rate > 0)
+            || !audio.channels.is_some_and(|channels| channels > 0)
+        {
+            return Err(AdapterError::DecodeFailed {
+                path: path.to_path_buf(),
+                stderr: "artifact has no readable audio stream parameters".into(),
+            });
+        }
+    }
     Ok(artifact_info_from_media(path, size_bytes, &info))
 }
 
 /// Build an `ArtifactInfo` by re-probing a freshly encoded output — cheap
 /// header-level facts (container, codec, dimensions, duration), not a
-/// content hash. A format bbt itself can't probe (ATRAC's .aea/.oma) is
-/// represented by an unmeasured artifact; validation decides whether that is
-/// acceptable under the applicable contract.
+/// content hash. Some legacy targets permit unmeasured artifacts.
 pub(crate) fn probe_output(path: &std::path::Path) -> Result<ArtifactInfo, AdapterError> {
     let size_bytes = std::fs::metadata(path)?.len();
     if size_bytes == 0 {

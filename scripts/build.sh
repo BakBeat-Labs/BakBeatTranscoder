@@ -325,13 +325,21 @@ p = d["platforms"][sys.argv[1]]
 ff = dict(d["ffmpeg"])
 ff.update(p.get("ffmpeg_override", {}))
 deps = p.get("ffmpeg_dependencies", d["ffmpeg_dependencies"])
-sub = {"ffmpeg": ff, "ffmpeg_dependencies": deps, "platform": p}
+sub = {"ffmpeg": ff, "ffmpeg_dependencies": deps, "platform": p, "audio_profile": d["audio_profile"]}
 print(hashlib.sha256(json.dumps(sub, sort_keys=True).encode()).hexdigest())
 PY
       find patches -name 'ffmpeg*.patch' -type f -print0 | sort -z | hashfiles
       py scripts/toolchain/recipe_digest.py ffmpeg "$platform" scripts/toolchain/build_ffmpeg.sh
+      hashfile toolchain/audio-profile.json
+      hashfile scripts/toolchain/audio_configure.py
+      hashfile patches/deckard-disable-protected-oma.patch
       if [[ "$host_os" == "windows" ]]; then
         hashfile patches/deckard-windows-enable-ffmetadata.patch
+        hashfile patches/deckard-windows-use-bbt-audio-profile.patch
+      elif [[ "$host_os" == "macos" ]]; then
+        hashfile patches/deckard-macos-use-bbt-audio-profile.patch
+      fi
+      if [[ "$host_os" == "windows" ]]; then
         local deckard
         deckard="$(deckard_ffmpeg_out)"
         if [[ -n "$deckard" && -f "$deckard/BUILD_INFO.txt" ]]; then
@@ -361,6 +369,7 @@ PY
     bbt)
       hashfile Cargo.lock
       hashfile Cargo.toml
+      hashfile toolchain/audio-profile.json
       find src -type f -print0 | sort -z | hashfiles
       py scripts/toolchain/recipe_digest.py bbt "$platform" scripts/toolchain/build_bbt.sh
       ;;
@@ -428,10 +437,15 @@ download_published_ffmpeg() {
     if [[ -n "$expected" ]]; then
       actual="$(hashfile "$tmp/ffmpeg.tar.gz")"
       if [[ "$expected" == "$actual" ]]; then
-        rm -rf ffmpeg-dist && mkdir -p ffmpeg-dist
-        tar -xzf "$tmp/ffmpeg.tar.gz" -C ffmpeg-dist
-        echo "downloaded published FFmpeg binaries for $ref"
-        rc=0
+        mkdir "$tmp/unpacked"
+        tar -xzf "$tmp/ffmpeg.tar.gz" -C "$tmp/unpacked"
+        if [[ "$host_os" != "macos" ]] || py scripts/toolchain/audio_configure.py --check \
+            "$tmp/unpacked/ffmpeg" "$tmp/unpacked/ffprobe"; then
+          rm -rf ffmpeg-dist
+          mv "$tmp/unpacked" ffmpeg-dist
+          echo "downloaded published FFmpeg binaries for $ref"
+          rc=0
+        fi
       else
         echo "published FFmpeg checksum mismatch for $asset" >&2
       fi
@@ -469,12 +483,8 @@ reuse_local_deckard_ffmpeg() {
     echo "error: Deckard ffmpeg.exe does not report the locked version $version: $first_line" >&2
     return 1
   fi
-  local demuxers
-  demuxers="$("$src/bin/ffprobe.exe" -hide_banner -demuxers)" || return 1
-  if ! grep -Eq '^[[:space:]]*D[[:space:]]+dsf[[:space:]]' <<< "$demuxers" \
-     || ! grep -Eq '^[[:space:]]*D[[:space:]]+iff[[:space:]]' <<< "$demuxers" \
-     || ! grep -Eq '^[[:space:]]*D[[:space:]]+ffmetadata[[:space:]]' <<< "$demuxers"; then
-    echo "error: Deckard ffprobe.exe lacks a required demuxer (DSF, IFF, or FFmetadata): $src" >&2
+  if ! py scripts/toolchain/audio_configure.py --check \
+      "$(native_path "$src/bin/ffmpeg.exe")" "$(native_path "$src/bin/ffprobe.exe")"; then
     return 1
   fi
   rm -rf ffmpeg-dist && mkdir -p ffmpeg-dist
@@ -687,6 +697,7 @@ if [[ "$validate" -eq 1 ]]; then
     cargo test --locked --bin bbt -- --nocapture \
       --skip probe::tests::verify_rejects_native_ffmpeg_aac_priming
     cargo test --locked --test dsd_transcode
+    cargo test --locked --test audio_processing -- --nocapture
   else
     cargo test --locked -- --nocapture
   fi

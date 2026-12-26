@@ -4,8 +4,8 @@
 
 //! Media probing.
 //!
-//! Audio files: probed natively via Symphonia (MPL-2.0). Symphonia is our
-//! metadata authority for audio — no subprocess, no FFmpeg.
+//! Symphonia supplies native audio measurements where available. FFprobe
+//! expands container and codec coverage without linking against FFmpeg.
 //!
 //! Video files: probed via ffprobe (ships with FFmpeg). ffprobe is called as
 //! an external subprocess; its output is parsed from JSON. This keeps the
@@ -15,9 +15,9 @@
 
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -468,6 +468,16 @@ fn probe_media_with_dsd(path: &Path, inspect_dsd: bool) -> Result<MediaInfo> {
         if container == "dsdiff" {
             let metadata = dsdiff::read(path)
                 .with_context(|| format!("reading DSDIFF metadata in {}", path.display()))?;
+            if audio.duration_secs.is_none() {
+                let bit_rate = audio
+                    .audio_bitrates
+                    .uncompressed_audio
+                    .as_ref()
+                    .map_or(0, |rate| rate.bps);
+                audio.duration_secs = metadata.duration_secs(bit_rate);
+                audio.audio_bitrates.whole_file_average =
+                    ffprobe_file_average(&json["format"], audio.duration_secs);
+            }
             audio.has_artwork = metadata.picture.is_some();
             audio.has_chapters = !metadata.chapters.is_empty();
             audio.tags = metadata.tags;
@@ -480,7 +490,12 @@ fn probe_media_with_dsd(path: &Path, inspect_dsd: bool) -> Result<MediaInfo> {
     }
 
     if is_video_extension(path) {
-        probe_video_file(path).map(MediaInfo::Video)
+        let json = run_ffprobe_json(path)?;
+        if has_real_video_stream(&json) {
+            probe_video_file(path).map(MediaInfo::Video)
+        } else {
+            parse_ffprobe_audio(path, &json).map(MediaInfo::Audio)
+        }
     } else {
         probe_audio_file(path).map(MediaInfo::Audio)
     }
@@ -509,8 +524,19 @@ pub(crate) fn detect_container(path: &Path) -> Option<&'static str> {
         return Some("dsdiff");
     }
 
+    if (header.starts_with(b"EA3") || header.starts_with(b"ea3") || header.starts_with(b"ID3"))
+        && aal::read_ea3_header(&mut file).is_some()
+    {
+        return Some("oma");
+    }
     if header.starts_with(b"ID3") {
         return detect_id3_container(&mut file, header);
+    }
+    if header.starts_with(&[0, 8, 0, 0])
+        && file.metadata().is_ok_and(|metadata| metadata.len() > 2048)
+        && extension_lowercase(path) == "aea"
+    {
+        return Some("aea");
     }
 
     if header.starts_with(b"fLaC") {
@@ -591,7 +617,64 @@ fn is_adts_sync(header: &[u8]) -> bool {
 // ── Audio probing (Symphonia) ─────────────────────────────────────────────────
 
 pub fn probe_audio_file(path: &Path) -> Result<AudioInfo> {
-    probe_audio_file_native(path, detect_container(path), false)
+    if !path.is_file() {
+        return Err(anyhow!(
+            "audio input is not a local file: {}",
+            path.display()
+        ));
+    }
+    let detected = detect_container(path);
+    if let Some(format) = raw_audio_hint(path).filter(|_| detected.is_none()) {
+        return run_ffprobe_json_with_options(path, &["-f", format])
+            .and_then(|details| parse_ffprobe_audio(path, &details));
+    }
+    let native = probe_audio_file_native(path, detected, false);
+    match native {
+        Ok(mut audio) if audio.codec != "unknown" => {
+            if audio.detected_container.is_none() {
+                if let Ok(details) = run_ffprobe_json_with_options(
+                    path,
+                    &[
+                        "-format_whitelist",
+                        &crate::audio_capabilities::profile().input_whitelist(),
+                    ],
+                ) {
+                    audio.detected_container = ffprobe_detected_container(&details["format"]);
+                }
+            }
+            Ok(audio)
+        }
+        result if matches!(detected, Some("oma" | "aea")) => result,
+        result => run_ffprobe_json_with_options(
+            path,
+            &[
+                "-format_whitelist",
+                &crate::audio_capabilities::profile().input_whitelist(),
+            ],
+        )
+        .and_then(|json| parse_ffprobe_audio(path, &json))
+        .map_err(|error| match result {
+            Err(native_error) => error.context(format!("{native_error:#}")),
+            Ok(_) => error,
+        }),
+    }
+}
+
+/// These formats have no dependable signature or container timing. Their
+/// conventional extensions supply a format hint, and explicit commands can
+/// supply the corresponding input container and any external parameters.
+pub(crate) fn raw_audio_hint(path: &Path) -> Option<&'static str> {
+    match extension_lowercase(path).as_str() {
+        "aptx" => Some("aptx"),
+        "aptxhd" | "aptx_hd" => Some("aptx_hd"),
+        "g722" => Some("g722"),
+        "g726" => Some("g726"),
+        "g726le" => Some("g726le"),
+        "mlp" => Some("mlp"),
+        "sbc" | "msbc" => Some("sbc"),
+        "thd" | "truehd" => Some("truehd"),
+        _ => None,
+    }
 }
 
 fn probe_audio_file_native(
@@ -609,6 +692,9 @@ fn probe_audio_file_native(
 
     if let Some(file) = aal::inspect(path)? {
         return Ok(aal_audio_info(path, file_size, &file));
+    }
+    if let Some(container @ ("oma" | "aea")) = detected_container {
+        return probe_atrac_file(path, container);
     }
 
     let src = File::open(path).context("opening audio file")?;
@@ -1004,11 +1090,27 @@ fn probe_asf_file(path: &Path) -> Result<MediaInfo> {
     }
 }
 
+fn probe_atrac_file(path: &Path, container: &str) -> Result<AudioInfo> {
+    if container == "oma" {
+        let header = aal::read_ea3_header(&mut File::open(path)?)
+            .ok_or_else(|| anyhow!("invalid OMA header in {}", path.display()))?;
+        if !aal::is_unprotected_oma(&header) {
+            return Err(anyhow!("protected OMA input is unsupported"));
+        }
+    }
+
+    let json = run_ffprobe_json_with_options(path, &["-v", "error", "-f", container])?;
+    parse_ffprobe_audio(path, &json)
+}
+
 fn run_ffprobe_json(path: &Path) -> Result<serde_json::Value> {
     run_ffprobe_json_with_options(path, &[])
 }
 
-fn run_ffprobe_json_with_options(path: &Path, options: &[&str]) -> Result<serde_json::Value> {
+pub(crate) fn run_ffprobe_json_with_options(
+    path: &Path,
+    options: &[&str],
+) -> Result<serde_json::Value> {
     let ffprobe = binaries::find_ffprobe().ok_or_else(|| {
         anyhow!(
             "ffprobe not found — install FFmpeg (https://ffmpeg.org) or set \
@@ -1019,11 +1121,14 @@ fn run_ffprobe_json_with_options(path: &Path, options: &[&str]) -> Result<serde_
     let output = Command::new(&ffprobe)
         .args([
             "-v",
-            "quiet",
+            "error",
             "-print_format",
             "json",
             "-show_streams",
             "-show_format",
+            "-show_chapters",
+            "-protocol_whitelist",
+            "file",
         ])
         .args(options)
         .arg("-i")
@@ -1090,11 +1195,11 @@ fn parse_ffprobe_video(path: &Path, json: &serde_json::Value) -> Result<VideoInf
     })
 }
 
-fn parse_ffprobe_audio(path: &Path, json: &serde_json::Value) -> Result<AudioInfo> {
+pub(crate) fn parse_ffprobe_audio(path: &Path, json: &serde_json::Value) -> Result<AudioInfo> {
     let streams = ffprobe_streams(json)?;
     let fmt = &json["format"];
     let stream = first_audio_stream(path, streams)?;
-    let duration_secs = ffprobe_duration(fmt);
+    let mut duration_secs = ffprobe_duration(fmt).or_else(|| ffprobe_duration(stream));
     let bitrate_kbps = stream_bitrate_kbps(stream).or_else(|| {
         fmt["bit_rate"]
             .as_str()
@@ -1111,7 +1216,21 @@ fn parse_ffprobe_audio(path: &Path, json: &serde_json::Value) -> Result<AudioInf
         mut audio_bitrates,
         ..
     } = parse_audio_stream(stream);
+    if duration_secs.is_none() {
+        if let Some(format @ ("aptx" | "aptx_hd" | "mlp" | "sbc" | "truehd")) =
+            fmt["format_name"].as_str()
+        {
+            duration_secs = sample_rate_hz.and_then(|rate| {
+                ffprobe_decoded_samples(path, format)
+                    .map(|samples| samples as f64 / f64::from(rate))
+            });
+        }
+    }
     audio_bitrates.whole_file_average = ffprobe_file_average(fmt, duration_secs);
+    let mut tags = ffprobe_format_tags(fmt);
+    for (key, value) in ffprobe_format_tags(stream) {
+        tags.entry(key).or_insert(value);
+    }
     Ok(AudioInfo {
         path: path.to_owned(),
         container: extension_lowercase(path),
@@ -1128,9 +1247,46 @@ fn parse_ffprobe_audio(path: &Path, json: &serde_json::Value) -> Result<AudioInf
         has_artwork: has_attached_pic(streams),
         profile,
         priming_samples: None,
-        has_chapters: false,
-        tags: ffprobe_format_tags(fmt),
+        has_chapters: json["chapters"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty()),
+        tags,
     })
+}
+
+fn ffprobe_decoded_samples(path: &Path, format: &str) -> Option<u64> {
+    let mut child = Command::new(binaries::find_ffprobe()?)
+        .args([
+            "-v",
+            "error",
+            "-protocol_whitelist",
+            "file",
+            "-f",
+            format,
+            "-select_streams",
+            "a:0",
+            "-show_frames",
+            "-show_entries",
+            "frame=nb_samples",
+            "-of",
+            "csv=p=0",
+            "-i",
+        ])
+        .arg(path)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let samples = BufReader::new(child.stdout.take()?)
+        .lines()
+        .map_while(|line| line.ok())
+        .filter_map(|line| line.split(',').next()?.parse::<u64>().ok())
+        .try_fold(0_u64, u64::checked_add);
+    if child.wait().ok()?.success() {
+        samples.filter(|count| *count > 0)
+    } else {
+        None
+    }
 }
 
 fn first_audio_stream<'a>(
@@ -1258,7 +1414,8 @@ fn ffprobe_format_tags(fmt: &serde_json::Value) -> BTreeMap<String, String> {
 }
 
 fn parse_audio_stream(stream: &serde_json::Value) -> AudioStream {
-    let codec = stream["codec_name"].as_str().unwrap_or("unknown");
+    let codec =
+        crate::audio_capabilities::codec_id(stream["codec_name"].as_str().unwrap_or("unknown"));
     let sample_rate_hz = stream["sample_rate"]
         .as_str()
         .and_then(|value| value.parse().ok());
@@ -1375,7 +1532,7 @@ fn linear_pcm_width(codec: &str) -> Option<u32> {
         "pcm_s32le" | "pcm_s32be" | "pcm_u32le" | "pcm_u32be" | "pcm_f32le" | "pcm_f32be" => {
             Some(32)
         }
-        "pcm_f64le" | "pcm_f64be" => Some(64),
+        "pcm_f64le" | "pcm_f64be" | "pcm_s64le" | "pcm_s64be" => Some(64),
         _ => None,
     }
 }
@@ -1421,7 +1578,7 @@ fn has_attached_pic(streams: &[serde_json::Value]) -> bool {
     streams.iter().any(stream_is_attached_pic)
 }
 
-fn stream_is_attached_pic(stream: &serde_json::Value) -> bool {
+pub(crate) fn stream_is_attached_pic(stream: &serde_json::Value) -> bool {
     stream["disposition"]["attached_pic"]
         .as_u64()
         .is_some_and(|value| value == 1)

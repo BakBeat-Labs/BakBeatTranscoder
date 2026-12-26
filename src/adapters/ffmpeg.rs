@@ -4,9 +4,7 @@
 
 //! FFmpeg encoder adapter.
 //!
-//! FFmpeg is an execution adapter only — it is called as an external subprocess.
-//! It has no role in probing, metadata authority, or policy decisions.
-//! Users provide their own FFmpeg installation; we do not bundle it.
+//! BBT calls bundled FFmpeg as an external subprocess.
 //!
 //! Licensing note: calling FFmpeg as a subprocess does not create a derivative
 //! work under LGPL/GPL. Our MPL-2.0 code and FFmpeg remain separate programs.
@@ -22,6 +20,7 @@ use tracing::{debug, trace};
 use crate::adapters::{
     ensure_parent, measure_artifact, probe_output, ArtifactInfo, EncoderAdapter,
 };
+use crate::audio_capabilities;
 use crate::binaries;
 use crate::codec_profile;
 use crate::dsdiff;
@@ -113,6 +112,11 @@ impl FfmpegAdapter {
         if let Some(hwaccel) = &p.hwaccel {
             args.extend(["-hwaccel".into(), hwaccel.clone()]);
         }
+        if let Some(format) = crate::probe::raw_audio_hint(&node.input_path)
+            .filter(|_| crate::probe::detect_container(&node.input_path).is_none())
+        {
+            args.extend(["-f".into(), format.into()]);
+        }
         args.extend(["-i".into(), node.input_path.to_string_lossy().into_owned()]);
         if let Some(metadata) = metadata {
             args.extend([
@@ -150,7 +154,7 @@ impl FfmpegAdapter {
 
         // Audio-only output: map the audio track plus any embedded cover art
         // (FLAC PICTURE block, MP4 covr/attached_pic, ID3 APIC all surface to
-        // ffmpeg as a video stream). `0:v?` is optional so files without art
+        // ffmpeg as a video stream). The mapping is optional so files without art
         // are unaffected. `-c:v copy` carries the image bytes through as-is;
         // the disposition flag marks it as the front-cover attached picture
         // in the output container (ID3 APIC for MP3, covr atom for MP4/M4A).
@@ -163,7 +167,15 @@ impl FfmpegAdapter {
                 metadata.artwork_file.is_some()
             } else {
                 p.preserve_artwork
-                    && p.audio_codec != "wma"
+                    && !matches!(p.audio_codec.as_str(), "wma" | "wmav2" | "wmav1")
+                    && audio_capabilities::profile()
+                        .muxer(&p.container)
+                        .map_or(true, |muxer| {
+                            audio_capabilities::profile()
+                                .artwork_containers
+                                .iter()
+                                .any(|container| container == muxer)
+                        })
                     && (p.dsd_conversion.is_none() || dsd_artwork_container(&p.container))
             };
             if preserve_artwork {
@@ -171,10 +183,8 @@ impl FfmpegAdapter {
                     "-map".into(),
                     if metadata.is_some() {
                         "2:v:0".into()
-                    } else if p.dsd_conversion.is_some() {
-                        "0:v:disp:attached_pic?".into()
                     } else {
-                        "0:v?".into()
+                        "0:v:disp:attached_pic?".into()
                     },
                     "-c:v".into(),
                     "copy".into(),
@@ -273,6 +283,11 @@ impl FfmpegAdapter {
         // ── Audio track args ──────────────────────────────────────────────────
         let ffmpeg_acodec = self.ffmpeg_codec_name(&p.audio_codec)?;
         args.extend(["-codec:a".into(), ffmpeg_acodec.into()]);
+        if audio_capabilities::output(&p.audio_codec).is_some_and(|target| target.experimental)
+            || ffmpeg_acodec == "vorbis"
+        {
+            args.extend(["-strict".into(), "experimental".into()]);
+        }
 
         if let Some(profile) = &p.audio_profile {
             let profile = codec_profile::audio_profile_argument(&p.audio_codec, profile)
@@ -391,6 +406,8 @@ impl FfmpegAdapter {
                     args.extend(["-movflags".into(), movflags.clone()]);
                 }
             }
+        } else if let Some(muxer) = audio_capabilities::profile().muxer(&p.container) {
+            args.extend(["-f".into(), muxer.into()]);
         }
 
         args.push(output_path.to_string_lossy().into_owned());
@@ -1088,7 +1105,9 @@ mod tests {
             "must not blanket-strip video/art streams"
         );
         assert_eq!(windows_containing(&args, "-map"), Some("0:a"));
-        assert!(args.windows(2).any(|w| w[0] == "-map" && w[1] == "0:v?"));
+        assert!(args
+            .windows(2)
+            .any(|w| w[0] == "-map" && w[1] == "0:v:disp:attached_pic?"));
         assert_eq!(windows_containing(&args, "-c:v"), Some("copy"));
         assert_eq!(
             windows_containing(&args, "-disposition:v:0"),
@@ -1111,7 +1130,9 @@ mod tests {
             .unwrap();
 
         assert!(args.windows(2).any(|w| w[0] == "-map" && w[1] == "0:a"));
-        assert!(!args.windows(2).any(|w| w[0] == "-map" && w[1] == "0:v?"));
+        assert!(!args
+            .windows(2)
+            .any(|w| w[0] == "-map" && w[1] == "0:v:disp:attached_pic?"));
         assert!(args.contains(&"-vn".to_string()));
         assert!(args.contains(&"-sn".to_string()));
         assert!(args.contains(&"-dn".to_string()));
@@ -1139,7 +1160,9 @@ mod tests {
 
         assert_eq!(windows_containing(&args, "-codec:a"), Some("wmav2"));
         assert!(args.windows(2).any(|w| w[0] == "-map" && w[1] == "0:a"));
-        assert!(!args.windows(2).any(|w| w[0] == "-map" && w[1] == "0:v?"));
+        assert!(!args
+            .windows(2)
+            .any(|w| w[0] == "-map" && w[1] == "0:v:disp:attached_pic?"));
         assert_eq!(windows_containing(&args, "-c:v"), None);
     }
 
@@ -1817,25 +1840,13 @@ fn h264_bitstream_needs_legacy_sei_strip(codec: &str) -> bool {
 
 /// Maps our caller-facing codec strings to FFmpeg codec names.
 fn codec_to_ffmpeg(codec: &str) -> Result<&'static str, AdapterError> {
+    if let Some(output) = audio_capabilities::output(codec) {
+        return Ok(audio_capabilities::profile().encoder_name(output));
+    }
     match codec {
-        // Audio
-        "mp3" => Ok("libmp3lame"),
-        "aac" => Ok("aac"),
         "aac_at" => Err(AdapterError::UnsupportedCodec(
             "aac_at is refused (Shuffle audiobook priming)".to_string(),
         )),
-        "flac" => Ok("flac"),
-        "vorbis" => Ok("libvorbis"),
-        "opus" => Ok("libopus"),
-        "wma" => Ok("wmav2"),
-        "alac" => Ok("alac"),
-        "pcm_s16le" => Ok("pcm_s16le"),
-        "pcm_s16be" => Ok("pcm_s16be"),
-        "pcm_s24le" => Ok("pcm_s24le"),
-        "pcm_s32le" => Ok("pcm_s32le"),
-        "pcm_f32le" => Ok("pcm_f32le"),
-        "wav" => Ok("pcm_s16le"),
-        "adpcm_ima_amv" => Ok("adpcm_ima_amv"),
         // Video
         "h264" | "avc" | "h264_avc" => Ok("libx264"),
         "h265" | "hevc" => Ok("libx265"),

@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 use crate::graph::MediaType;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TranscodeSpec {
     #[serde(default)]
     pub media_type: MediaType,

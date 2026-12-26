@@ -106,6 +106,11 @@ bbt audiobook-merge "/path/to/Killing Lincoln" \
 
 ## Commands
 
+Run `bbt capabilities` for the installed audio codec and container inventory.
+`bbt inspect-audio` reports all audio streams and embedded metadata, `bbt
+decode` writes PCM WAV, and `bbt remux` copies audio while optionally editing
+tags or artwork. See the [audio processing contract](docs/contracts/BBT-Audio-Processing.md).
+
 ### `bbt transcode`
 
 Runs the full execution path:

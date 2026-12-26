@@ -1,0 +1,13 @@
+diff --git a/scripts/build_win64_msvc.ps1 b/scripts/build_win64_msvc.ps1
+--- a/scripts/build_win64_msvc.ps1
++++ b/scripts/build_win64_msvc.ps1
+@@ -328,5 +328,9 @@
+             "--enable-libaom",
+             "--enable-libvorbis"
+         )
++        if (-not $env:BBT_FFMPEG_AUDIO_CONFIGURE) {
++            throw "Set BBT_FFMPEG_AUDIO_CONFIGURE using BBT scripts/toolchain/audio_configure.py"
++        }
++        $profileCfgArgs += $env:BBT_FFMPEG_AUDIO_CONFIGURE -split ' '
+     }
+     $extraVersion = if ($isBakBeat) { "deckard-p9.2" } else { "deckard" }

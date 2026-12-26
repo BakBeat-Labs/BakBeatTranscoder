@@ -27,6 +27,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from audio_configure import audio_configure
+
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 MUTABLE_REFS = {"latest", "main", "master", "stable", "trunk", "default"}
@@ -493,6 +495,40 @@ def check_linkage(
     return []
 
 
+def inspect_audio_profile(path: Path, profile: dict, *, probe: bool = False) -> dict:
+    names = {
+        "demuxer": {name: profile["demuxer_names"].get(name, name) for name in profile["demuxers"]}
+        | profile["artwork_demuxers"],
+    }
+    if not probe:
+        names.update({
+            "muxer": {name: profile["muxer_names"].get(name, name) for name in profile["muxers"]},
+            "decoder": {name: profile["decoder_names"].get(name, name) for name in profile["decoders"]},
+            "encoder": {
+                name: profile["encoder_names"].get(name, name)
+                for name in {target["encoder"] for target in profile["outputs"].values()}
+                | set(profile["extra_encoders"])
+            },
+        })
+    flags = {"demuxer": "D", "muxer": "E", "decoder": "A", "encoder": "A"}
+    report = {}
+    for kind, expected in names.items():
+        result = run([str(path), "-hide_banner", f"-{kind}s"])
+        if result.returncode != 0:
+            fail(f"{path.name} -{kind}s failed: {result.stderr.strip()}")
+        found = {
+            name
+            for line in result.stdout.splitlines()
+            if len(parts := line.split()) > 1 and parts[0].startswith(flags[kind])
+            for name in parts[1].split(",")
+        }
+        missing = sorted(set(expected.values()) - found)
+        if missing:
+            fail(f"{path.name} is missing shared audio {kind}s: " + ", ".join(missing))
+        report[f"{kind}s"] = sorted(set(expected.values()))
+    return report
+
+
 def inspect_ffmpeg(path: Path, manifest: dict, platform_name: str | None, dist_dir: Path) -> dict:
     if not path.is_file():
         fail(f"ffmpeg binary not found: {path}")
@@ -532,6 +568,20 @@ def inspect_ffmpeg(path: Path, manifest: dict, platform_name: str | None, dist_d
         fail("ffmpeg is missing required encoders: " + ", ".join(missing_encoders))
     if missing_decoders:
         fail("ffmpeg is missing required decoders: " + ", ".join(missing_decoders))
+
+    if required_demuxers := ffmpeg.get("required_demuxers"):
+        demuxers_result = run([str(path), "-hide_banner", "-demuxers"])
+        if demuxers_result.returncode != 0:
+            fail(f"ffmpeg -demuxers failed: {demuxers_result.stderr.strip()}")
+        demuxers = {
+            name
+            for line in demuxers_result.stdout.splitlines()
+            if (parts := line.split()) and len(parts) > 1 and parts[0] == "D"
+            for name in parts[1].split(",")
+        }
+        missing_demuxers = sorted(set(required_demuxers) - demuxers)
+        if missing_demuxers:
+            fail("ffmpeg is missing required demuxers: " + ", ".join(missing_demuxers))
 
     imports = check_linkage(
         path,
@@ -785,7 +835,16 @@ def main() -> int:
     parser.add_argument("--manifest-only", action="store_true")
     args = parser.parse_args()
 
-    manifest = validate_manifest(load_manifest(Path(args.manifest)))
+    manifest_path = Path(args.manifest)
+    manifest = validate_manifest(load_manifest(manifest_path))
+    audio_profile = None
+    if args.platform in (None, "macos-arm64", "windows-x86_64"):
+        try:
+            audio_profile_path = manifest_path.resolve().parents[1] / manifest["audio_profile"]
+            audio_profile = json.loads(audio_profile_path.read_text(encoding="utf-8"))
+            shared_configure = audio_configure(audio_profile)
+        except (OSError, ValueError, KeyError) as exc:
+            fail(f"cannot read shared audio profile: {exc}")
     report: dict = {
         "manifest": args.manifest,
         "profile": manifest.get("profile"),
@@ -810,6 +869,18 @@ def main() -> int:
             report["ffprobe"] = inspect_ffprobe(
                 Path(args.ffprobe), manifest, args.platform, dist_dir
             )
+        if audio_profile is not None and args.platform:
+            if not args.ffprobe:
+                fail("--ffprobe is required to verify the shared audio profile")
+            for name in ("ffmpeg", "ffprobe"):
+                path = Path(getattr(args, name))
+                version = run([str(path), "-hide_banner", "-version"])
+                check_configure_flags(
+                    parse_configuration(version.stdout), {"required_configure": shared_configure}, name
+                )
+                report[name]["audio_profile"] = inspect_audio_profile(
+                    path, audio_profile, probe=name == "ffprobe"
+                )
         if args.atracdenc:
             report["atracdenc"] = inspect_tool(
                 Path(args.atracdenc), "atracdenc", manifest, args.platform, dist_dir

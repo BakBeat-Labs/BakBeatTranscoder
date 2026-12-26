@@ -84,6 +84,14 @@ pub fn build_plan(
         let output_path = output_file.map(Path::to_path_buf).unwrap_or_else(|| {
             resolve_output_path(input_path, source_root, output_dir, &spec.extension)
         });
+        if let Ok(existing) = output_path.canonicalize() {
+            if existing == input_path.canonicalize()? {
+                anyhow::bail!(
+                    "transcode output would replace its source: {}",
+                    output_path.display()
+                );
+            }
+        }
 
         let params = resolve_params(&source_info, spec)
             .with_context(|| format!("planning {}", input_path.display()))?;
@@ -184,8 +192,40 @@ fn resolve_params(source: &MediaInfo, spec: &TranscodeSpec) -> Result<EncodePara
     if spec.sample_rate_hz == Some(0) {
         anyhow::bail!("--sample-rate must be greater than zero");
     }
+    // Raw aptX and G.726 do not store their sample rate. Use the rate the
+    // corresponding demuxer assumes so these artifacts are self-consistent.
+    let output = crate::audio_capabilities::output(&spec.audio_codec);
+    if output.and_then(|target| target.video_required) == Some(true)
+        && spec.media_type == MediaType::Audio
+    {
+        anyhow::bail!("codec '{}' requires a video output", spec.audio_codec);
+    }
+    let transport = output.filter(|target| target.container == spec.container);
+    let transport_rate = transport.and_then(|target| target.sample_rate_hz);
+    if let (Some(requested), Some(required)) = (spec.sample_rate_hz, transport_rate) {
+        if requested != required {
+            anyhow::bail!(
+                "{} output uses {required} Hz; remove --sample-rate or pass {required}",
+                spec.audio_codec
+            );
+        }
+    }
+    let transport_bitrate = transport.and_then(|target| target.bitrate_kbps);
+    if let (Some(requested), Some(required)) = (spec.audio_bitrate_kbps, transport_bitrate) {
+        if requested != required {
+            anyhow::bail!("{} output uses {required} kbps", spec.audio_codec);
+        }
+    }
+    let transport_channels = transport.and_then(|target| target.channels);
+    if let (Some(requested), Some(required)) = (spec.channels, transport_channels) {
+        if requested != required {
+            anyhow::bail!("{} output requires {required} channels", spec.audio_codec);
+        }
+    }
     let sample_rate_hz = match spec
         .sample_rate_hz
+        .or(transport_rate)
+        .or_else(|| (spec.audio_codec == "opus").then_some(48_000))
         .or(src_sample_rate.filter(|&rate| rate > 0))
         .or_else(|| {
             dsd_conversion
@@ -272,7 +312,11 @@ fn resolve_params(source: &MediaInfo, spec: &TranscodeSpec) -> Result<EncodePara
         );
     }
 
-    let channels = spec.channels.or(src_channels).unwrap_or(2);
+    let channels = spec
+        .channels
+        .or(transport_channels)
+        .or(src_channels)
+        .unwrap_or(2);
     if matches!(spec.audio_codec.as_str(), "atrac1" | "atrac3") && sample_rate_hz != 44_100 {
         anyhow::bail!(
             "codec '{}' encodes 44100 Hz only but the output would be {sample_rate_hz} Hz; \
@@ -328,7 +372,7 @@ fn resolve_dsd(audio: &AudioInfo, spec: &TranscodeSpec) -> Result<crate::graph::
         ("flac", "flac")
             | ("alac", "m4a" | "mp4" | "mov" | "ipod")
             | (
-                "wav" | "pcm_s16le" | "pcm_s24le" | "pcm_s32le" | "pcm_f32le",
+                "wav" | "pcm_s16le" | "pcm_s24le" | "pcm_s32le" | "pcm_f32le" | "pcm_f64le",
                 "wav"
             )
             | ("mp3", "mp3")

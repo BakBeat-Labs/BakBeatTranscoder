@@ -1,0 +1,13 @@
+diff --git a/configure b/configure
+--- a/configure
++++ b/configure
+@@ -1,4 +1,9 @@
+ #!/bin/sh
++# BBT appends its audio components to the pinned macOS static-suite recipe.
++if [ -n "$BBT_FFMPEG_AUDIO_CONFIGURE" ]; then
++    # Each manifest-generated flag is a single whitespace-free argument.
++    set -- "$@" $BBT_FFMPEG_AUDIO_CONFIGURE
++fi
+ #
+ # FFmpeg configure script
+ #

@@ -17,7 +17,7 @@ index c0a1ce1..7745ef0 100755
  FFMPEG_SRC="$SRC/ffmpeg-${FFMPEG_VERSION}"
  
  CONFIG_LOG="$LOGS/ffmpeg-configure.log"
-@@ -53,33 +53,24 @@ fetch_ffmpeg_source() {
+@@ -53,33 +53,27 @@ fetch_ffmpeg_source() {
  
    kv "Version" "$FFMPEG_VERSION"
    kv "Source" "$FFMPEG_SRC"
@@ -58,6 +58,9 @@ index c0a1ce1..7745ef0 100755
      exit 1
    fi
  
++  PATH="$ORIGINAL_PATH" git -C "$FFMPEG_SRC" apply --check "$BBT_FFMPEG_OMA_PATCH" "$BBT_FFMPEG_AUDIO_PATCH"
++  PATH="$ORIGINAL_PATH" git -C "$FFMPEG_SRC" apply "$BBT_FFMPEG_OMA_PATCH" "$BBT_FFMPEG_AUDIO_PATCH"
++
 +  # ffbuild/version.sh reports this instead of a git describe string.
 +  printf '%s\n' "$FFMPEG_VERSION" > "$FFMPEG_SRC/FF_VERSION"
 +

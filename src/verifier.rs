@@ -55,7 +55,7 @@ pub enum VerificationContract {
 #[serde(rename_all = "snake_case")]
 pub enum VerificationScope {
     Full,
-    /// Intentionally limited contract for formats BBT cannot inspect (ATRAC).
+    /// Legacy contract for outputs that did not require inspection.
     /// Existence and nonzero size are checked; unmeasured properties are not
     /// claimed as verified.
     ExistenceOnly,
@@ -361,7 +361,14 @@ impl TranscodeManifest {
 }
 
 pub(crate) fn verification_scope_for_node(node: &ExecutionNode) -> VerificationScope {
-    if is_atrac_codec(&node.params.audio_codec) {
+    let codec = node.params.audio_codec.as_str();
+    let container = node.params.container.as_str();
+    if is_atrac_codec(codec)
+        && !matches!(
+            (codec, container),
+            ("atrac1", "aea") | ("atrac3" | "atrac3p", "oma")
+        )
+    {
         VerificationScope::ExistenceOnly
     } else {
         VerificationScope::Full
@@ -602,14 +609,16 @@ fn compare_measured_artifact(
             }
         }
 
+        let expected_rate = if params.audio_codec == "opus" {
+            48_000 // Opus stream timestamps and decoded sample rate use a 48 kHz clock.
+        } else {
+            params.sample_rate_hz
+        };
         match artifact.sample_rate_hz {
-            Some(actual) if actual == params.sample_rate_hz => {}
+            Some(actual) if actual == expected_rate => {}
             Some(actual) => {
                 return VerificationStatus::ShapeMismatch {
-                    detail: format!(
-                        "sample rate: expected {} Hz, found {actual} Hz",
-                        params.sample_rate_hz
-                    ),
+                    detail: format!("sample rate: expected {expected_rate} Hz, found {actual} Hz"),
                 }
             }
             None => {
@@ -773,7 +782,7 @@ fn container_matches(container: &str, extension: &str, actual: &str) -> bool {
 
     match (container.as_str(), extension.as_str()) {
         ("flac", _) => actual == "flac",
-        ("mp3", _) => actual == "mp3",
+        ("mp2" | "mp3", _) => actual == "mp3",
         ("aac" | "adts", _) => actual == "aac",
         ("wma", _) | ("asf", _) | (_, "wma") | (_, "asf") => actual == "asf",
         ("wav", _)
@@ -819,6 +828,7 @@ fn audio_codec_matches(expected: &str, actual: &str) -> bool {
         "vorbis" => actual == "vorbis",
         "opus" => actual == "opus",
         "wma" => actual == "wmav2",
+        "dca" => actual == "dts",
         "alac" => actual == "alac",
         "wav" => actual == "pcm_s16le",
         "pcm_s16le" | "pcm_s16be" | "pcm_s24le" | "pcm_s32le" | "pcm_f32le" | "adpcm_ima_amv" => {
@@ -1233,7 +1243,7 @@ mod tests {
 
     #[test]
     fn atrac_uses_the_explicit_existence_only_scope() {
-        let atrac = node("atrac3", "oma", "oma");
+        let atrac = node("atrac3", "atrac3", "atrac3");
         assert_eq!(
             verification_scope_for_node(&atrac),
             VerificationScope::ExistenceOnly

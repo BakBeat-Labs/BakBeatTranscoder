@@ -391,6 +391,40 @@ try {
     if ([Text.Encoding]::ASCII.GetString($atrac3pBytes, 0, 3) -ne "EA3") { throw "ATRAC3plus output does not have an OMA (EA3) header" }
     Write-Host "ATRAC3plus encode: ok ($($atrac3pBytes.Length) bytes, OMA EA3 header)"
 
+    # Test lossy ATRAC decoding in the packaged BBT, with its own bundled tools.
+    $atrac3Dir = Join-Path $Work "atrac3"
+    New-Item -ItemType Directory -Path $atrac3Dir | Out-Null
+    $atrac3Out = Join-Path $atrac3Dir "track.oma"
+    & (Join-Path $Dist "bbt.exe") transcode $source --no-skip --codec atrac3 `
+        --container oma --extension oma --output $atrac3Dir --output-file $atrac3Out `
+        --manifest (Join-Path $Work "atrac3.json")
+    if ($LASTEXITCODE -ne 0) { throw "ATRAC3 encode failed" }
+
+    foreach ($inputAudio in @(
+        @{ Name = "atrac3"; Path = $atrac3Out },
+        @{ Name = "atrac3p"; Path = $atrac3pOut }
+    )) {
+        $facts = & (Join-Path $Dist "bbt.exe") probe --json $inputAudio.Path | ConvertFrom-Json
+        if ($LASTEXITCODE -ne 0 -or $facts.codec -ne $inputAudio.Name -or $facts.detected_container -ne "oma") {
+            throw "$($inputAudio.Name) probe failed to identify the audio stream"
+        }
+        foreach ($targetCodec in @("flac", "mp3")) {
+            $decodedDir = Join-Path $Work "$($inputAudio.Name)-$targetCodec"
+            $decoded = Join-Path $decodedDir "track.$targetCodec"
+            & (Join-Path $Dist "bbt.exe") transcode $inputAudio.Path --no-skip --audio-only `
+                --codec $targetCodec --output $decodedDir --output-file $decoded `
+                --manifest (Join-Path $Work "$($inputAudio.Name)-$targetCodec.json")
+            if ($LASTEXITCODE -ne 0) { throw "$($inputAudio.Name) to $targetCodec failed" }
+            $decodedFacts = & (Join-Path $Dist "bbt.exe") probe --json $decoded | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $decodedFacts.codec -ne $targetCodec `
+                -or $decodedFacts.sample_rate_hz -ne 44100 -or $decodedFacts.channels -ne 2 `
+                -or $decodedFacts.duration_secs -le 0) {
+                throw "$($inputAudio.Name) decoded $targetCodec output did not verify"
+            }
+        }
+    }
+    Write-Host "ATRAC3 and ATRAC3plus decoding to FLAC and MP3: ok"
+
     # Video transcode through bbt (H.264/AAC MP4).
     $videoSrc = Join-Path $Work "video_src.mp4"
     & (Join-Path $Dist "ffmpeg.exe") -v error -y -f rawvideo -pix_fmt yuv420p -s 64x64 -r 10 -i $rawYuv `

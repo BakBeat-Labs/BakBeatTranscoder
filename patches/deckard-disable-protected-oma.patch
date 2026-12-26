@@ -1,0 +1,14 @@
+diff --git a/libavformat/omadec.c b/libavformat/omadec.c
+--- a/libavformat/omadec.c
++++ b/libavformat/omadec.c
+@@ -438,6 +438,7 @@
+-    /* encrypted file */
++    /* The BakBeat distribution accepts unprotected OMA input only. */
+     eid = AV_RB16(&buf[6]);
+-    if (eid != -1 && eid != -128 && decrypt_init(s, extra_meta, buf) < 0) {
++    if (eid != -1 && eid != -128) {
++        av_log(s, AV_LOG_ERROR, "Protected OMA input is unsupported\n");
+         ff_id3v2_free_extra_meta(&extra_meta);
+-        return -1;
++        return AVERROR_PATCHWELCOME;
+     }

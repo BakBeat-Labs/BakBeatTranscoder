@@ -77,6 +77,10 @@ exec /usr/bin/install "${filtered[@]}"
 EOF
     chmod +x "$work/ci-bin/install"
 
+    export BBT_FFMPEG_AUDIO_CONFIGURE
+    BBT_FFMPEG_AUDIO_CONFIGURE="$(python3 "$root/scripts/toolchain/audio_configure.py") --enable-libvorbis"
+    export BBT_FFMPEG_OMA_PATCH="$root/patches/deckard-disable-protected-oma.patch"
+    export BBT_FFMPEG_AUDIO_PATCH="$root/patches/deckard-macos-use-bbt-audio-profile.patch"
     (cd "$work/fork" && PATH="$work/ci-bin:$PATH" bash scripts/build-all-static.sh)
 
     cp "$work/fork/local-static/bin/ffmpeg" "$out/ffmpeg"

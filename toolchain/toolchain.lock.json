@@ -1,6 +1,7 @@
 {
   "schema_version": 1,
   "profile": "full-gpl",
+  "audio_profile": "toolchain/audio-profile.json",
   "description": "Authoritative full-feature toolchain for BakBeat Transcoder and downstream apps. Every source input is pinned to an immutable commit or checksum-verified archive.",
   "license_expression": "GPL-3.0-or-later",
   "ffmpeg": {
@@ -365,6 +366,10 @@
     "macos-arm64": {
       "build": "source",
       "ffmpeg": "ffmpeg",
+      "patches": [
+        "patches/deckard-disable-protected-oma.patch",
+        "patches/deckard-macos-use-bbt-audio-profile.patch"
+      ],
       "fork": {
         "source": "https://github.com/BakBeat-Labs/FFmpeg-arm-silicon.git",
         "commit": "36624bd13388e1809e1e9728fbe6c22dc319e207",
@@ -395,7 +400,9 @@
       "build": "source",
       "ffmpeg": "ffmpeg",
       "patches": [
-        "patches/deckard-windows-enable-ffmetadata.patch"
+        "patches/deckard-windows-enable-ffmetadata.patch",
+        "patches/deckard-windows-use-bbt-audio-profile.patch",
+        "patches/deckard-disable-protected-oma.patch"
       ],
       "ffmpeg_override": {
         "version": "9.1-deckard-p9.2",
@@ -488,8 +495,9 @@
         "required_decoders": [
           "h264", "hevc", "mpeg4", "mpeg2video", "aac", "mp3", "flac", "alac",
           "vorbis", "opus", "wmav2", "pcm_s16le", "pcm_s24le", "pcm_s32le",
-          "dsd_lsbf_planar", "dsd_msbf_planar", "dsd_msbf", "dst"
+          "dsd_lsbf_planar", "dsd_msbf_planar", "dsd_msbf", "dst", "atrac1", "atrac3", "atrac3plus"
         ],
+        "required_demuxers": ["aea", "oma", "dsf", "iff", "ffmetadata"],
         "required_configure": [
           "--toolchain=msvc",
           "--arch=x86_64",

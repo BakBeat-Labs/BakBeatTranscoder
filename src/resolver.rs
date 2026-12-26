@@ -51,6 +51,12 @@ impl ResolvedCapabilities {
         self.adapters.contains_key(name)
     }
 
+    pub fn supports_audio_encoder(&self, codec: &str) -> bool {
+        self.adapter_for_codec(codec)
+            .and_then(|adapter| self.adapters.get(adapter))
+            .is_some_and(|adapter| adapter.is_codec_available(codec))
+    }
+
     /// Find the best available adapter for a given output codec.
     /// ATRAC codecs route exclusively to the atrac adapter, AAL to the aal one.
     /// All other codecs route to ffmpeg.
@@ -150,9 +156,9 @@ impl ResolvedCapabilities {
 
         // Check each job individually for unresolvable codec
         for job in jobs {
-            if self.adapter_for_codec(&job.params.audio_codec).is_none() {
+            if !self.supports_audio_encoder(&job.params.audio_codec) {
                 errors.push(format!(
-                    "no adapter can encode to codec '{}' (file: {})",
+                    "this BBT installation cannot encode codec '{}' (file: {}); see bbt capabilities",
                     job.params.audio_codec,
                     job.source_path.display()
                 ));

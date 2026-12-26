@@ -64,7 +64,8 @@ scripts/build.sh --no-validate        # dev only: skip strict validation
   changes do not invalidate macOS caches and vice versa.
 - FFmpeg first downloads the pinned binaries published on the toolchain release
   (tagged by the FFmpeg ref, e.g. `deckard-9.1-p9.2`); a source build is only
-  the fallback for a pin that has not been published yet. Publish them once per
+  the fallback when the current build has not been published. macOS checks the
+  shared audio profile before accepting a published binary. Publish them once per
   pin with `scripts/publish-toolchain.sh` so later builds are seconds, not
   hours. The toolchain release carries the binary archive, `SHA256SUMS`, the
   licensing materials (`GPL-3.0.txt`, `THIRD-PARTY-LICENSES`,
@@ -77,10 +78,15 @@ scripts/build.sh --no-validate        # dev only: skip strict validation
   layout and bundles the FFmpeg DLLs plus the required MSVC runtime DLLs
   (`vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll`). The Windows
   platform override and dependency pins are recorded in
-  `toolchain/toolchain.lock.json`. Apply the recorded Windows patch to the
-  pinned Deckard checkout before running the MSVC build with `-CodecProfile BakBeat`.
-  It enables the FFmetadata input BBT uses to carry DSDIFF tags and chapters
-  into the converted file.
+  `toolchain/toolchain.lock.json`. Apply all patches listed under
+  `platforms.windows-x86_64.patches` to the pinned Deckard checkout. From the
+  BBT root, run `$env:BBT_FFMPEG_AUDIO_CONFIGURE = python scripts/toolchain/audio_configure.py`
+  in PowerShell before invoking the Deckard MSVC build with `-CodecProfile BakBeat`.
+- The macOS recipe injects the same [audio profile](audio-profile.json) into
+  the pinned static suite and enables its existing libvorbis dependency.
+  Both OMA demuxers reject protected input. The release gate validates
+  encoders, decoders, demuxers and muxers in the assembled binaries. See the
+  [audio processing contract](../docs/contracts/BBT-Audio-Processing.md).
 - The Windows NetMD helper can be reused from a previously built distribution
   with `BBT_NETMD_REUSE_DIR` when the WDK 8.0 redistributable components needed
   by libwdi are unavailable locally.

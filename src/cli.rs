@@ -60,6 +60,18 @@ pub enum Commands {
     /// Extract embedded cover artwork from a media file.
     ExtractArtwork(ExtractArtworkArgs),
 
+    /// Report the installed audio processing capabilities as versioned JSON.
+    Capabilities,
+
+    /// Inspect a local file's audio streams, tags, chapters, and artwork.
+    InspectAudio(AudioInputArgs),
+
+    /// Decode a single audio stream to a PCM WAV.
+    Decode(DecodeArgs),
+
+    /// Copy audio streams to a new container and optionally edit tags and artwork.
+    Remux(RemuxArgs),
+
     /// Check which encoder backends are available on this system.
     Check,
 
@@ -414,4 +426,80 @@ pub struct ExtractArtworkArgs {
 
     /// Output image file.
     pub output: PathBuf,
+}
+
+#[derive(Args, Debug)]
+pub struct AudioInputArgs {
+    /// Local input media file.
+    pub input: PathBuf,
+
+    /// Override container detection using a container ID from capabilities.
+    #[arg(long)]
+    pub input_container: Option<String>,
+
+    /// Input sample rate for headerless PCM, in Hz.
+    #[arg(long)]
+    pub input_sample_rate: Option<u32>,
+
+    /// Input channel count for headerless PCM.
+    #[arg(long)]
+    pub input_channels: Option<u8>,
+
+    /// Bits per sample code for headerless G.726 (2 through 5, default 4).
+    #[arg(long, value_parser = clap::value_parser!(u8).range(2..=5))]
+    pub input_code_size: Option<u8>,
+}
+
+#[derive(Args, Debug)]
+pub struct DecodeArgs {
+    #[command(flatten)]
+    pub source: AudioInputArgs,
+
+    /// Path to a new PCM WAV file.
+    pub output: PathBuf,
+
+    /// Zero-based audio stream ordinal.
+    #[arg(long, default_value_t = 0)]
+    pub stream: usize,
+
+    /// PCM sample format in the output WAV.
+    #[arg(long, value_parser = ["pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm_f32le", "pcm_f64le"], default_value = "pcm_s16le")]
+    pub codec: String,
+
+    /// Output sample rate in Hz. Defaults to the source rate for PCM and 88.2 kHz for DSD.
+    #[arg(long)]
+    pub sample_rate: Option<u32>,
+
+    /// Output channel count. Defaults to the source layout.
+    #[arg(long)]
+    pub channels: Option<u8>,
+}
+
+#[derive(Args, Debug)]
+pub struct RemuxArgs {
+    #[command(flatten)]
+    pub source: AudioInputArgs,
+
+    /// Path to a new output file.
+    pub output: PathBuf,
+
+    /// Output container ID from capabilities.
+    #[arg(long)]
+    pub container: String,
+
+    /// Copy just this zero-based audio stream ordinal. Defaults to all audio streams.
+    #[arg(long)]
+    pub stream: Option<usize>,
+
+    /// Set a file tag with KEY=VALUE. An empty value removes the tag. Repeatable.
+    #[arg(long = "tag", value_name = "KEY=VALUE")]
+    pub tags: Vec<String>,
+
+    /// Replace embedded cover artwork with a JPEG or PNG.
+    #[arg(long, conflicts_with = "remove_artwork")]
+    pub artwork: Option<PathBuf>,
+
+    /// Omit embedded cover artwork.
+    #[arg(long)]
+    pub remove_artwork: bool,
 }

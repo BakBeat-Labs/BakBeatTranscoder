@@ -182,6 +182,7 @@ def main() -> int:
             shutil.copy2(patch_path, sources / patch_path.name)
         for script in [
             "scripts/build.sh",
+            "scripts/toolchain/audio_configure.py",
             "scripts/toolchain/verify_toolchain.py",
             "scripts/toolchain/fetch_sources.py",
             "scripts/toolchain/generate_compliance.py",
@@ -197,6 +198,8 @@ def main() -> int:
             path = Path(script)
             if path.is_file():
                 shutil.copy2(path, sources / path.name)
+        if audio_profile := manifest.get("audio_profile"):
+            shutil.copy2(audio_profile, sources / Path(audio_profile).name)
         for license_path in sorted(Path("licenses").glob("*.txt")):
             shutil.copy2(license_path, sources / license_path.name)
 

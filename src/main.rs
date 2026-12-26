@@ -4,6 +4,8 @@
 
 mod aal;
 mod adapters;
+mod audio_capabilities;
+mod audio_io;
 mod audiobook_merge;
 mod binaries;
 mod cli;
@@ -65,7 +67,17 @@ fn run(cli: Cli) -> Result<()> {
         Commands::Probe(args) => cmd_probe(args, cli.json),
         Commands::AudiobookProbe(args) => cmd_audiobook_probe(args, cli.json),
         Commands::AudiobookMerge(args) => audiobook_merge::run(args, cli.json),
-        Commands::ExtractArtwork(args) => cmd_extract_artwork(args),
+        Commands::ExtractArtwork(args) => audio_io::extract_artwork(&args),
+        Commands::Capabilities => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&audio_capabilities::report())?
+            );
+            Ok(())
+        }
+        Commands::InspectAudio(args) => audio_io::inspect(&args),
+        Commands::Decode(args) => audio_io::decode(&args, cli.json),
+        Commands::Remux(args) => audio_io::remux(&args, cli.json),
         Commands::Check => cmd_check(cli.json),
         Commands::Hwaccels => cmd_hwaccels(cli.json),
     }
@@ -693,31 +705,6 @@ fn cmd_audiobook_probe(args: cli::ProbeArgs, _json: bool) -> Result<()> {
     Ok(())
 }
 
-fn cmd_extract_artwork(args: cli::ExtractArtworkArgs) -> Result<()> {
-    if probe::detect_container(&args.input) == Some("dsdiff") {
-        return dsdiff::extract_artwork(&args.input, &args.output);
-    }
-    let ffmpeg = binaries::find_ffmpeg()
-        .ok_or_else(|| anyhow::anyhow!("ffmpeg not found; cannot extract artwork"))?;
-    if let Some(parent) = args.output.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let output = Command::new(ffmpeg)
-        .args(["-y", "-i"])
-        .arg(&args.input)
-        .args(["-an", "-vcodec", "copy"])
-        .arg(&args.output)
-        .output()?;
-
-    print!("{}", String::from_utf8_lossy(&output.stdout));
-    eprint!("{}", String::from_utf8_lossy(&output.stderr));
-    if !output.status.success() {
-        process::exit(output.status.code().unwrap_or(1));
-    }
-
-    Ok(())
-}
-
 // ── check ─────────────────────────────────────────────────────────────────────
 
 fn cmd_check(json: bool) -> Result<()> {
@@ -851,16 +838,24 @@ fn resolve_transcode_spec(
             "--bit-depth is only supported for audio output requests"
         ));
     }
-    // container defaults to codec (e.g. --codec mp3 → container "mp3"),
-    // except AAL and ATRAC3plus, which are carried in OMA.
-    let default_container = if aal::is_aal_codec(codec) || codec == "atrac3p" {
-        "oma"
-    } else {
-        codec
+    // Keep established CLI defaults, and use the shared output pairing for
+    // added codecs.
+    let output = audio_capabilities::output(codec);
+    let default_container = match codec {
+        "atrac3p" | "aal3" | "aalp" => "oma",
+        "atrac1" | "atrac3" | "mp3" | "aac" | "flac" | "vorbis" | "opus" | "wma" | "alac"
+        | "wav" | "pcm_s16le" | "pcm_s16be" | "pcm_s24le" | "pcm_s32le" | "pcm_f32le"
+        | "adpcm_ima_amv" => codec,
+        other => output
+            .map(|target| target.container.as_str())
+            .unwrap_or(other),
     };
     let container = container.as_deref().unwrap_or(default_container);
     // extension defaults to container (e.g. container "m4a" → extension "m4a")
-    let extension = extension.as_deref().unwrap_or(container);
+    let default_extension = output
+        .filter(|target| container == default_container && container == target.container)
+        .map_or(container, |target| target.extension.as_str());
+    let extension = extension.as_deref().unwrap_or(default_extension);
 
     Ok(TranscodeSpec {
         media_type: match media {
@@ -900,7 +895,7 @@ fn expand_inputs(inputs: &[PathBuf]) -> Result<Vec<PathBuf>> {
     const MEDIA_EXTENSIONS: &[&str] = &[
         "mp3", "flac", "m4a", "m4b", "aac", "ogg", "opus", "wav", "aiff", "aif", "wma", "ape",
         "wv", "mka", "mp2", "mp1", "mp4", "m4v", "mov", "avi", "mkv", "webm", "wmv", "mpg", "mpeg",
-        "3gp", "3g2", "dsf", "dff",
+        "3gp", "3g2", "dsf", "dff", "aea", "oma", "aa3",
     ];
 
     let mut files = Vec::new();
@@ -915,11 +910,11 @@ fn expand_inputs(inputs: &[PathBuf]) -> Result<Vec<PathBuf>> {
                     .and_then(|e| e.to_str())
                     .unwrap_or("")
                     .to_lowercase();
-                // .oma/.aa3 are picked up only when they are AAL; other
-                // ATRAC files cannot be probed and stay excluded.
-                let is_aal = matches!(ext.as_str(), "oma" | "aa3")
-                    && !matches!(aal::inspect(&entry), Ok(None));
-                if is_aal || MEDIA_EXTENSIONS.contains(&ext.as_str()) {
+                if MEDIA_EXTENSIONS.contains(&ext.as_str())
+                    || audio_capabilities::profile()
+                        .directory_extensions
+                        .contains(&ext)
+                {
                     files.push(entry);
                 }
             }

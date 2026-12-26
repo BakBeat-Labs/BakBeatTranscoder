@@ -134,30 +134,16 @@ pub fn inspect(path: &Path) -> Result<Option<AalFile>> {
         return Ok(None);
     };
     let mut reader = BufReader::new(file);
-    let mut start = [0_u8; 10];
-    if reader.read_exact(&mut start).is_err() {
+    let Some(header) = read_ea3_header(&mut reader) else {
         return Ok(None);
-    }
-
-    // Optional ID3v2-style metadata (`ea3`/`ID3`) precedes the EA3 header.
-    let mut offset = 0_u64;
-    if start.starts_with(b"ea3") || start.starts_with(b"ID3") {
-        let size = start[6..10]
-            .iter()
-            .fold(0_u64, |size, &byte| (size << 7) | u64::from(byte & 0x7f));
-        offset = 10 + size + if start[5] & 0x10 != 0 { 10 } else { 0 };
-    }
-    let mut header = [0_u8; 96];
-    if reader.seek(SeekFrom::Start(offset)).is_err() || reader.read_exact(&mut header).is_err() {
-        return Ok(None);
-    }
+    };
     // OMA codec ids 33 and 34 are the two AAL variants.
-    if !header.starts_with(b"EA3") || header[5] != 96 || !matches!(header[32], 0x21 | 0x22) {
+    if !matches!(header[32], 0x21 | 0x22) {
         return Ok(None);
     }
 
     let invalid = |what: &str| anyhow!("invalid AAL file {}: {what}", path.display());
-    if !matches!(be16(&header[6..]), 0xff80 | 0xffff) {
+    if !is_unprotected_oma(&header) {
         return Err(invalid("encrypted OMA is unsupported"));
     }
     let parameters = (u32::from(header[49]) << 16) | u32::from(be16(&header[50..]));
@@ -189,7 +175,7 @@ pub fn inspect(path: &Path) -> Result<Option<AalFile>> {
 
     // Walk the packets so truncation and trailing data are caught.
     let length = reader.get_ref().metadata()?.len();
-    let mut position = offset + 96;
+    let mut position = reader.stream_position()?;
     let mut payload_bytes = 0;
     for ordinal in 0..packets {
         let mut block = [0_u8; 24];
@@ -221,6 +207,33 @@ pub fn inspect(path: &Path) -> Result<Option<AalFile>> {
         sample_frames,
         payload_bytes,
     }))
+}
+
+/// Read the EA3 container header and leave the reader at the encoded audio.
+/// The optional tag is skipped by length without reading its payload.
+pub(crate) fn read_ea3_header(reader: &mut (impl Read + Seek)) -> Option<[u8; 96]> {
+    reader.seek(SeekFrom::Start(0)).ok()?;
+    let mut start = [0_u8; 10];
+    reader.read_exact(&mut start).ok()?;
+    let mut offset = 0;
+    if start.starts_with(b"ea3") || start.starts_with(b"ID3") {
+        if start[6..10].iter().any(|&byte| byte > 0x7f) {
+            return None;
+        }
+        let size = start[6..10]
+            .iter()
+            .fold(0_u64, |size, &byte| (size << 7) | u64::from(byte));
+        let footer = start[3] == 4 && start[5] & 0x10 != 0;
+        offset = 10 + size + if footer { 10 } else { 0 };
+    }
+    let mut header = [0_u8; 96];
+    reader.seek(SeekFrom::Start(offset)).ok()?;
+    reader.read_exact(&mut header).ok()?;
+    (header.starts_with(b"EA3") && header[4..6] == [0, 96]).then_some(header)
+}
+
+pub(crate) fn is_unprotected_oma(header: &[u8; 96]) -> bool {
+    matches!(be16(&header[6..]), 0xff80 | 0xffff)
 }
 
 fn be16(bytes: &[u8]) -> u16 {
