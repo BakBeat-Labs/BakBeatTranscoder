@@ -11,15 +11,14 @@ use std::path::Path;
 
 use common::Toolchain;
 
-fn ffmpeg_mp3(tools: &Toolchain, out: &Path, duration: &str, title: &str) {
+fn ffmpeg_mp3(tools: &Toolchain, out: &Path, duration: f64, title: &str) {
+    let wav = common::fixtures::tone_wav(44_100, 2, duration);
     let status = tools
         .ffmpeg()
         .args([
             "-y",
-            "-f",
-            "lavfi",
             "-i",
-            &format!("sine=frequency=440:sample_rate=44100:duration={duration}"),
+            wav.to_str().unwrap(),
             "-ac",
             "2",
             "-c:a",
@@ -44,9 +43,9 @@ fn merges_numbered_mp3s_into_chaptered_m4b() {
     let dir = tempfile::tempdir().unwrap();
     let chapters = dir.path().join("Killing Lincoln");
     std::fs::create_dir_all(&chapters).unwrap();
-    ffmpeg_mp3(&tools, &chapters.join("CD 1a.mp3"), "1.2", "CD 1a");
-    ffmpeg_mp3(&tools, &chapters.join("CD 2a.mp3"), "0.8", "CD 2a");
-    ffmpeg_mp3(&tools, &chapters.join("CD 10a.mp3"), "0.5", "CD 10a");
+    ffmpeg_mp3(&tools, &chapters.join("CD 1a.mp3"), 1.2, "CD 1a");
+    ffmpeg_mp3(&tools, &chapters.join("CD 2a.mp3"), 0.8, "CD 2a");
+    ffmpeg_mp3(&tools, &chapters.join("CD 10a.mp3"), 0.5, "CD 10a");
 
     let out = dir.path().join("Killing Lincoln.m4b");
     let output = tools

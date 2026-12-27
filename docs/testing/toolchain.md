@@ -217,13 +217,9 @@ compiler, shared linkage, configure flags, encoders/decoders, and license) and
 inspects every PE image in `dist/` for x64 architecture, allowed FFmpeg DLL
 imports, bundled MSVC runtime DLLs, and unresolved or forbidden codec imports.
 
-The Deckard production FFmpeg is intentionally built without `lavfi` and the
-test source filters (`sine`, `testsrc`, `aevalsrc`, `noise`). On Windows the
-full lavfi-fixture integration suite is therefore not run against the
-distribution; the build runs the unit test suite (excluding the one unit test
-that generates an AAC fixture through `lavfi`), the audio processing, DSD, and
-AMV integration tests, and the packaged distribution smoke test below. These
-tests select the bundled executables and DLLs.
+The full test suite and packaged distribution smoke test run against the
+bundled Windows executables and DLLs. Tests generate PCM WAV and raw video
+fixtures directly so Deckard can run them without the `lavfi` input device.
 
 The Windows NetMD driver helper can be reused from a previously built
 distribution with `BBT_NETMD_REUSE_DIR` when the WDK 8.0 redistributable

@@ -65,14 +65,38 @@ PY
 "$DIST/ffmpeg" -hide_banner -version | sed -n '1,6p'
 "$DIST/ffprobe" -hide_banner -version | sed -n '1,2p'
 
+python3 - "$WORK" <<'PY'
+import math
+from pathlib import Path
+import struct
+import sys
+import wave
+
+work = Path(sys.argv[1])
+width = height = 64
+luma = bytes(16 + (x * 3 + y * 2) % 220 for y in range(height) for x in range(width))
+chroma = bytes([128]) * (width * height // 2)
+(work / "fixture.yuv").write_bytes(luma + chroma)
+
+rate = 44100
+with wave.open(str(work / "fixture.wav"), "wb") as wav:
+    wav.setparams((2, 2, rate, 0, "NONE", "not compressed"))
+    frames = bytearray()
+    for i in range(2 * rate):
+        sample = round(12000 * math.sin(math.tau * 440 * i / rate))
+        frames.extend(struct.pack("<hh", sample, sample))
+    wav.writeframes(frames)
+PY
+
 # Exercise the actual advertised encoders, not just the encoder listing.
-"$DIST/ffmpeg" -v error -y -f lavfi -i "testsrc=size=64x64:rate=1" -frames:v 1 \
+video_input=(-f rawvideo -pixel_format yuv420p -video_size 64x64 -framerate 1 -i "$WORK/fixture.yuv")
+"$DIST/ffmpeg" -v error -y "${video_input[@]}" -frames:v 1 \
     -c:v libx264 -preset ultrafast -pix_fmt yuv420p "$WORK/x264.mp4"
-"$DIST/ffmpeg" -v error -y -f lavfi -i "testsrc=size=64x64:rate=1" -frames:v 1 \
+"$DIST/ffmpeg" -v error -y "${video_input[@]}" -frames:v 1 \
     -c:v libx265 -preset ultrafast -x265-params log-level=error -pix_fmt yuv420p "$WORK/x265.mp4"
-"$DIST/ffmpeg" -v error -y -f lavfi -i "testsrc=size=64x64:rate=1" -frames:v 1 \
+"$DIST/ffmpeg" -v error -y "${video_input[@]}" -frames:v 1 \
     -c:v libxvid -q:v 5 "$WORK/xvid.avi"
-"$DIST/ffmpeg" -v error -y -f lavfi -i "testsrc=size=64x64:rate=1" -frames:v 1 \
+"$DIST/ffmpeg" -v error -y "${video_input[@]}" -frames:v 1 \
     -c:v libaom-av1 -cpu-used 8 -crf 40 -f ivf "$WORK/av1.ivf"
 [[ "$("$DIST/ffprobe" -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 "$WORK/x264.mp4")" == "h264" ]]
 [[ "$("$DIST/ffprobe" -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 "$WORK/x265.mp4")" == "hevc" ]]
@@ -99,12 +123,10 @@ for key, name in (("ffmpeg", "ffmpeg"), ("ffprobe", "ffprobe"), ("atracdenc", "a
 print("executable-relative discovery: ok")
 PY
 
-"$DIST/ffmpeg" -v error -y -f lavfi \
-    -i "sine=frequency=440:sample_rate=44100:duration=2" \
-    -ac 2 -sample_fmt s32 -bits_per_raw_sample 24 -c:a flac "$WORK/source.flac"
-"$DIST/ffmpeg" -v error -y -f lavfi \
-    -i "sine=frequency=440:sample_rate=44100:duration=2" \
-    -ac 2 -c:a wmav2 -b:a 128k "$WORK/source.wma"
+"$DIST/ffmpeg" -v error -y -i "$WORK/fixture.wav" \
+    -sample_fmt s32 -bits_per_raw_sample 24 -c:a flac "$WORK/source.flac"
+"$DIST/ffmpeg" -v error -y -i "$WORK/fixture.wav" \
+    -c:a wmav2 -b:a 128k "$WORK/source.wma"
 
 "$DIST/bbt" probe --json "$WORK/source.flac" > "$WORK/flac.json"
 "$DIST/bbt" probe --json "$WORK/source.wma" > "$WORK/wma.json"

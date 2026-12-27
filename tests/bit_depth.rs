@@ -18,10 +18,11 @@ fn generate_flac(
     tools: &Toolchain,
     path: &Path,
     sample_rate: u32,
-    duration: &str,
+    duration: f64,
     bits: u32,
     channels: u8,
 ) {
+    let wav = common::fixtures::tone_wav(sample_rate, channels, duration);
     let sample_fmt = if bits == 24 { "s32" } else { "s16" };
     let status = tools
         .ffmpeg()
@@ -29,10 +30,8 @@ fn generate_flac(
             "-v",
             "error",
             "-y",
-            "-f",
-            "lavfi",
             "-i",
-            &format!("sine=frequency=440:sample_rate={sample_rate}:duration={duration}"),
+            wav.to_str().unwrap(),
             "-ar",
             &sample_rate.to_string(),
             "-ac",
@@ -54,10 +53,11 @@ fn generate_alac(
     tools: &Toolchain,
     path: &Path,
     sample_rate: u32,
-    duration: &str,
+    duration: f64,
     bits: u32,
     channels: u8,
 ) {
+    let wav = common::fixtures::tone_wav(sample_rate, channels, duration);
     let sample_fmt = if bits == 24 { "s32p" } else { "s16p" };
     let status = tools
         .ffmpeg()
@@ -65,10 +65,8 @@ fn generate_alac(
             "-v",
             "error",
             "-y",
-            "-f",
-            "lavfi",
             "-i",
-            &format!("sine=frequency=440:sample_rate={sample_rate}:duration={duration}"),
+            wav.to_str().unwrap(),
             "-ar",
             &sample_rate.to_string(),
             "-ac",
@@ -171,13 +169,13 @@ fn default_behavior_preserves_source_precision() {
     };
     let dir = tempfile::tempdir().unwrap();
     let flac16 = dir.path().join("source16.flac");
-    generate_flac(&tools, &flac16, 44100, "2", 16, 2);
+    generate_flac(&tools, &flac16, 44100, 2.0, 16, 2);
     let flac24 = dir.path().join("source24.flac");
-    generate_flac(&tools, &flac24, 44100, "2", 24, 2);
+    generate_flac(&tools, &flac24, 44100, 2.0, 24, 2);
     let flac24_96 = dir.path().join("source24-96k.flac");
-    generate_flac(&tools, &flac24_96, 96000, "2", 24, 2);
+    generate_flac(&tools, &flac24_96, 96000, 2.0, 24, 2);
     let alac16 = dir.path().join("source16.m4a");
-    generate_alac(&tools, &alac16, 44100, "2", 16, 2);
+    generate_alac(&tools, &alac16, 44100, 2.0, 16, 2);
 
     let cases: &[(&str, &Path, &str, &[&str], u32, u32, u8)] = &[
         (
@@ -258,11 +256,11 @@ fn explicit_depths_produce_measured_output() {
     };
     let dir = tempfile::tempdir().unwrap();
     let source24 = dir.path().join("source24.flac");
-    generate_flac(&tools, &source24, 44100, "2", 24, 2);
+    generate_flac(&tools, &source24, 44100, 2.0, 24, 2);
     let source16 = dir.path().join("source16.flac");
-    generate_flac(&tools, &source16, 44100, "2", 16, 2);
+    generate_flac(&tools, &source16, 44100, 2.0, 16, 2);
     let source24_96 = dir.path().join("source24-96k.flac");
-    generate_flac(&tools, &source24_96, 96000, "2", 24, 2);
+    generate_flac(&tools, &source24_96, 96000, 2.0, 24, 2);
 
     let cases: &[(&str, &Path, &str, &[&str], u32, u32, u8)] = &[
         (
@@ -431,9 +429,9 @@ fn skip_eligibility_and_unsupported_combinations() {
     };
     let dir = tempfile::tempdir().unwrap();
     let source16 = dir.path().join("source16.flac");
-    generate_flac(&tools, &source16, 44100, "2", 16, 2);
+    generate_flac(&tools, &source16, 44100, 2.0, 16, 2);
     let source24 = dir.path().join("source24.flac");
-    generate_flac(&tools, &source24, 44100, "2", 24, 2);
+    generate_flac(&tools, &source24, 44100, 2.0, 24, 2);
 
     let skipped = run_transcode(
         &tools,
@@ -573,7 +571,7 @@ fn verification_and_resume_enforce_requested_depth() {
     };
     let dir = tempfile::tempdir().unwrap();
     let source24 = dir.path().join("source24.flac");
-    generate_flac(&tools, &source24, 44100, "2", 24, 2);
+    generate_flac(&tools, &source24, 44100, 2.0, 24, 2);
     let output = dir.path().join("out16.flac");
     let manifest = dir.path().join("manifest.json");
     transcode_manifest(
@@ -589,7 +587,7 @@ fn verification_and_resume_enforce_requested_depth() {
     assert_eq!(exit, 0);
 
     let wrong = dir.path().join("wrong24.flac");
-    generate_flac(&tools, &wrong, 44100, "2", 24, 2);
+    generate_flac(&tools, &wrong, 44100, 2.0, 24, 2);
     fs::copy(&wrong, &output).unwrap();
     let (exit, results) = verify(&tools, &manifest);
     assert_eq!(exit, 2);
@@ -632,7 +630,7 @@ fn failed_depth_validation_preserves_destination() {
     };
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source24.flac");
-    generate_flac(&tools, &source, 44100, "2", 24, 2);
+    generate_flac(&tools, &source, 44100, 2.0, 24, 2);
     let output_dir = dir.path().join("out");
     fs::create_dir_all(&output_dir).unwrap();
     let output = output_dir.join("result.flac");
@@ -705,7 +703,7 @@ fn plan_serialization_and_legacy_graph_shape() {
     };
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source16.flac");
-    generate_flac(&tools, &source, 44100, "2", 16, 2);
+    generate_flac(&tools, &source, 44100, 2.0, 16, 2);
 
     let legacy_graph = dir.path().join("legacy-graph.json");
     let plan = tools

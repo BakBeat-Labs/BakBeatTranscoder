@@ -21,6 +21,9 @@ const HEIGHT: u64 = 240;
 const FRAME_RATE: f64 = 25.0;
 
 fn make_source(tools: &Toolchain, path: &Path) {
+    let raw = path.with_extension("yuv");
+    common::fixtures::write_yuv420p(&raw, 320, 240, 25);
+    let wav = common::fixtures::tone_wav(44_100, 2, 1.0);
     let status = tools
         .ffmpeg()
         .args([
@@ -28,15 +31,17 @@ fn make_source(tools: &Toolchain, path: &Path) {
             "error",
             "-y",
             "-f",
-            "lavfi",
+            "rawvideo",
+            "-pixel_format",
+            "yuv420p",
+            "-video_size",
+            "320x240",
+            "-framerate",
+            "25",
             "-i",
-            "testsrc=size=320x240:rate=25",
-            "-f",
-            "lavfi",
+            raw.to_str().unwrap(),
             "-i",
-            "sine=frequency=440:sample_rate=44100",
-            "-t",
-            "1",
+            wav.to_str().unwrap(),
             "-c:v",
             "libx264",
             "-preset",
@@ -45,6 +50,8 @@ fn make_source(tools: &Toolchain, path: &Path) {
             "high",
             "-level:v",
             "3.0",
+            "-aspect",
+            "4:3",
             "-pix_fmt",
             "yuv420p",
             "-c:a",
@@ -749,23 +756,11 @@ fn attached_artwork_is_excluded_from_primary_video_streams() {
     let source = dir.path().join("source.mp4");
     make_source(&tools, &source);
     let cover = dir.path().join("cover.png");
-    assert!(tools
-        .ffmpeg()
-        .args([
-            "-v",
-            "error",
-            "-y",
-            "-f",
-            "lavfi",
-            "-i",
-            "color=c=red:s=64x64",
-            "-frames:v",
-            "1"
-        ])
-        .arg(&cover)
-        .status()
-        .expect("generate cover")
-        .success());
+    fs::write(
+        &cover,
+        hex::decode(common::fixtures::COVER_PNG_HEX).unwrap(),
+    )
+    .expect("write cover fixture");
 
     let with_art = dir.path().join("with-art.mp4");
     assert!(tools
@@ -781,8 +776,6 @@ fn attached_artwork_is_excluded_from_primary_video_streams() {
             "1:v",
             "-c",
             "copy",
-            "-c:v:1",
-            "png",
             "-disposition:v:1",
             "attached_pic",
             "-shortest",
@@ -858,15 +851,19 @@ fn actual_container_detection_and_unknown_facts_stay_unknown() {
     assert_eq!(facts["container"], "avi");
     assert_eq!(facts["detected_container"], "avi");
 
-    // ffv1 carries no profile or level; both remain unknown rather than
-    // acquiring invented defaults.
-    let ffv1 = dir.path().join("unknown.mkv");
-    assert!(
-        ffmpeg_from_source(&tools, &source, &ffv1, &["-c:v", "ffv1"], &["-c:a", "flac"],).success()
-    );
-    let facts = bbt_probe(&tools, &ffv1);
+    // Raw video has no codec profile or level.
+    let raw_avi = dir.path().join("unknown.avi");
+    assert!(ffmpeg_from_source(
+        &tools,
+        &source,
+        &raw_avi,
+        &["-c:v", "rawvideo", "-pix_fmt", "yuv420p"],
+        &["-c:a", "pcm_s16le"],
+    )
+    .success());
+    let facts = bbt_probe(&tools, &raw_avi);
     let video = &facts["video_streams"][0];
-    assert_eq!(video["codec"], "ffv1");
+    assert_eq!(video["codec"], "rawvideo");
     assert!(
         video.get("profile").is_none(),
         "profile was invented: {video}"
@@ -881,16 +878,15 @@ fn requested_aac_lc_audio_profile_is_measured_and_verified() {
     };
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source.flac");
+    let wav = common::fixtures::tone_wav(44_100, 2, 2.0);
     assert!(tools
         .ffmpeg()
         .args([
             "-v",
             "error",
             "-y",
-            "-f",
-            "lavfi",
             "-i",
-            "sine=frequency=440:sample_rate=44100:duration=2",
+            wav.to_str().unwrap(),
             "-ac",
             "2",
             "-c:a",
@@ -953,16 +949,15 @@ fn standalone_audio_measured_v1_behavior_is_unchanged() {
     };
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source.flac");
+    let wav = common::fixtures::tone_wav(44_100, 2, 2.0);
     assert!(tools
         .ffmpeg()
         .args([
             "-v",
             "error",
             "-y",
-            "-f",
-            "lavfi",
             "-i",
-            "sine=frequency=440:sample_rate=44100:duration=2",
+            wav.to_str().unwrap(),
             "-ac",
             "2",
             "-c:a",

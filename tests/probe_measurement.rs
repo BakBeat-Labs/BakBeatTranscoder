@@ -21,6 +21,7 @@ fn ffmpeg(tools: &Toolchain, args: &[&str], output: &Path) -> Command {
 }
 
 fn generate_flac(tools: &Toolchain, output: &Path, bits: u32) {
+    let wav = common::fixtures::tone_wav(44_100, 2, 2.0);
     let sample_fmt = if bits == 24 { "s32" } else { "s16" };
     let status = ffmpeg(
         tools,
@@ -28,10 +29,8 @@ fn generate_flac(tools: &Toolchain, output: &Path, bits: u32) {
             "-v",
             "error",
             "-y",
-            "-f",
-            "lavfi",
             "-i",
-            "sine=frequency=440:sample_rate=44100:duration=2",
+            wav.to_str().unwrap(),
             "-ac",
             "2",
             "-sample_fmt",
@@ -49,6 +48,7 @@ fn generate_flac(tools: &Toolchain, output: &Path, bits: u32) {
 }
 
 fn generate_alac(tools: &Toolchain, output: &Path, bits: u32) {
+    let wav = common::fixtures::tone_wav(44_100, 2, 2.0);
     let sample_fmt = if bits == 24 { "s32p" } else { "s16p" };
     let status = ffmpeg(
         tools,
@@ -56,10 +56,8 @@ fn generate_alac(tools: &Toolchain, output: &Path, bits: u32) {
             "-v",
             "error",
             "-y",
-            "-f",
-            "lavfi",
             "-i",
-            "sine=frequency=440:sample_rate=44100:duration=2",
+            wav.to_str().unwrap(),
             "-ac",
             "2",
             "-sample_fmt",
@@ -77,16 +75,15 @@ fn generate_alac(tools: &Toolchain, output: &Path, bits: u32) {
 }
 
 fn generate_audio(tools: &Toolchain, codec: &str, output: &Path) {
+    let wav = common::fixtures::tone_wav(44_100, 2, 2.0);
     let status = ffmpeg(
         tools,
         &[
             "-v",
             "error",
             "-y",
-            "-f",
-            "lavfi",
             "-i",
-            "sine=frequency=440:sample_rate=44100:duration=2",
+            wav.to_str().unwrap(),
             "-ac",
             "2",
             "-c:a",
@@ -225,6 +222,9 @@ fn asf_audio_and_video_are_distinguished() {
     fs::copy(&wmav2, &audio_only).unwrap();
 
     let video = dir.path().join("video.asf");
+    let raw = video.with_extension("yuv");
+    common::fixtures::write_yuv420p(&raw, 320, 240, 15);
+    let wav = common::fixtures::tone_wav(44_100, 2, 1.0);
     let status = tools
         .ffmpeg()
         .args([
@@ -232,17 +232,19 @@ fn asf_audio_and_video_are_distinguished() {
             "error",
             "-y",
             "-f",
-            "lavfi",
+            "rawvideo",
+            "-pixel_format",
+            "yuv420p",
+            "-video_size",
+            "320x240",
+            "-framerate",
+            "15",
             "-i",
-            "testsrc=size=320x240:rate=15",
-            "-f",
-            "lavfi",
+            raw.to_str().unwrap(),
             "-i",
-            "sine=frequency=440:sample_rate=44100",
-            "-t",
-            "1",
+            wav.to_str().unwrap(),
             "-c:v",
-            "wmv2",
+            "mpeg4",
             "-c:a",
             "wmav2",
         ])
@@ -347,16 +349,15 @@ fn wav_and_lossless_measurements_are_exact() {
     let wav_float = dir.path().join("float.wav");
     generate_audio(&tools, "pcm_f32le", &wav_float);
     let wav_6ch = dir.path().join("six-channel.wav");
+    let wav = common::fixtures::tone_wav(44_100, 1, 2.0);
     let status = tools
         .ffmpeg()
         .args([
             "-v",
             "error",
             "-y",
-            "-f",
-            "lavfi",
             "-i",
-            "sine=frequency=440:sample_rate=44100:duration=2",
+            wav.to_str().unwrap(),
             "-ac",
             "6",
             "-c:a",

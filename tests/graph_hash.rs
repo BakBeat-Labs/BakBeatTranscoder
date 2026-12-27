@@ -42,17 +42,7 @@ fn unmodified_graph_keeps_its_hash_and_modified_graph_warns() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
 
-    let status = tools
-        .ffmpeg()
-        .current_dir(dir)
-        .args(["-loglevel", "error", "-f", "lavfi", "-i"])
-        .arg("sine=frequency=440:sample_rate=44100")
-        .arg("-af")
-        .arg(format!("atrim=end_sample={SAMPLES}"))
-        .args(["-ac", "2", "in.wav"])
-        .status()
-        .unwrap();
-    assert!(status.success());
+    common::fixtures::write_tone_wav(&dir.join("in.wav"), 44_100, 2, SAMPLES as u32);
 
     run(
         &tools,

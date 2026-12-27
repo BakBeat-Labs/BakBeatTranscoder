@@ -34,15 +34,14 @@ fn high_rate_alac_preserves_rate_and_requires_explicit_mp3_resampling() {
 
     let dir = tempfile::tempdir().unwrap();
     let alac = dir.path().join("source.m4a");
+    let wav = common::fixtures::tone_wav(96_000, 2, 0.25);
     let generated = tools
         .ffmpeg()
         .args([
             "-v",
             "error",
-            "-f",
-            "lavfi",
             "-i",
-            "sine=sample_rate=96000:duration=0.25",
+            wav.to_str().unwrap(),
             "-ac",
             "2",
             "-sample_fmt",

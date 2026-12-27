@@ -11,26 +11,6 @@ use std::path::{Path, PathBuf};
 
 use common::Toolchain;
 
-fn ffmpeg_sine(tools: &Toolchain, out: &Path, sample_rate: u32, duration: &str) {
-    let status = tools
-        .ffmpeg()
-        .args([
-            "-y",
-            "-f",
-            "lavfi",
-            "-i",
-            &format!("sine=frequency=440:sample_rate={sample_rate}:duration={duration}"),
-            "-ac",
-            "2",
-            "-c:a",
-            "pcm_s16le",
-        ])
-        .arg(out)
-        .status()
-        .expect("run ffmpeg");
-    assert!(status.success(), "ffmpeg sine failed");
-}
-
 fn ffmpeg_native_aac_m4b(tools: &Toolchain, src: &Path, out: &Path, sample_rate: u32) {
     let status = tools
         .ffmpeg()
@@ -131,7 +111,7 @@ fn encode_22050_source_to_zero_priming_44100_m4b() {
     };
     let dir = tempfile::tempdir().unwrap();
     let src_wav = dir.path().join("alien-like.wav");
-    ffmpeg_sine(&tools, &src_wav, 22050, "2");
+    common::fixtures::write_tone_wav(&src_wav, 22050, 2, 44100);
     let src_m4b = dir.path().join("alien-like.m4b");
     ffmpeg_native_aac_m4b(&tools, &src_wav, &src_m4b, 22050);
 
@@ -152,7 +132,7 @@ fn encode_44100_source_strips_ffmpeg_1024_priming() {
     };
     let dir = tempfile::tempdir().unwrap();
     let src_wav = dir.path().join("farm-like.wav");
-    ffmpeg_sine(&tools, &src_wav, 44100, "2");
+    common::fixtures::write_tone_wav(&src_wav, 44100, 2, 88200);
     let primed = dir.path().join("primed.m4b");
     ffmpeg_native_aac_m4b(&tools, &src_wav, &primed, 44100);
     let primed_facts = probe_json(&tools, &primed);
@@ -175,11 +155,11 @@ fn probe_distinguishes_farm_alien_and_primed() {
     let dir = tempfile::tempdir().unwrap();
 
     let wav_44 = dir.path().join("a.wav");
-    ffmpeg_sine(&tools, &wav_44, 44100, "2");
+    common::fixtures::write_tone_wav(&wav_44, 44100, 2, 88200);
     let farm = transcode_shuffle(&tools, &wav_44, &dir.path().join("farm"));
 
     let wav_22 = dir.path().join("b.wav");
-    ffmpeg_sine(&tools, &wav_22, 22050, "2");
+    common::fixtures::write_tone_wav(&wav_22, 22050, 2, 44100);
     let alien_primed = dir.path().join("alien-22050-primed.m4b");
     ffmpeg_native_aac_m4b(&tools, &wav_22, &alien_primed, 22050);
 
@@ -236,7 +216,7 @@ fn verify_rejects_native_ffmpeg_priming() {
     };
     let dir = tempfile::tempdir().unwrap();
     let wav = dir.path().join("src.wav");
-    ffmpeg_sine(&tools, &wav, 44100, "2");
+    common::fixtures::write_tone_wav(&wav, 44100, 2, 88200);
     let primed = dir.path().join("primed.m4b");
     ffmpeg_native_aac_m4b(&tools, &wav, &primed, 44100);
     let facts = probe_json(&tools, &primed);

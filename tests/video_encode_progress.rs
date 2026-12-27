@@ -15,6 +15,9 @@ use common::Toolchain;
 use serde_json::Value;
 
 fn make_source(tools: &Toolchain, output: &Path) {
+    let raw = output.with_extension("yuv");
+    common::fixtures::write_yuv420p(&raw, 640, 480, 250);
+    let wav = common::fixtures::tone_wav(44_100, 2, 10.0);
     let status = tools
         .ffmpeg()
         .args([
@@ -23,15 +26,17 @@ fn make_source(tools: &Toolchain, output: &Path) {
             "-loglevel",
             "error",
             "-f",
-            "lavfi",
+            "rawvideo",
+            "-pixel_format",
+            "yuv420p",
+            "-video_size",
+            "640x480",
+            "-framerate",
+            "25",
             "-i",
-            "testsrc=size=640x480:rate=25",
-            "-f",
-            "lavfi",
+            raw.to_str().unwrap(),
             "-i",
-            "sine=frequency=440:sample_rate=44100",
-            "-t",
-            "10",
+            wav.to_str().unwrap(),
             "-c:v",
             "libx264",
             "-preset",
@@ -68,10 +73,9 @@ fn transcode_args(input: &Path, output_dir: &Path, output_file: &Path) -> Vec<St
         "25".to_string(),
         "--pixel-format".to_string(),
         "yuv420p".to_string(),
-        // Deliberately expensive enough to produce a mid-encode sample on
-        // ordinary developer hardware without making the test media large.
+        // Resample the textured fixture so a progress block arrives during encoding.
         "--video-filter".to_string(),
-        "noise=alls=100:allf=t,scale=1280:720".to_string(),
+        "scale=1280:720:flags=lanczos".to_string(),
         "--codec".to_string(),
         "aac".to_string(),
         "--bitrate".to_string(),

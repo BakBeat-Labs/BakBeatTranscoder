@@ -359,8 +359,7 @@ See `toolchain/README.md` and `docs/testing/toolchain.md` for details.
 Ordinary `cargo test` is development testing. It may use tools from `PATH`, and
 its results must not be described as distribution validation.
 
-Distribution validation is explicit and strict. This command runs the full
-suite on toolchains with the fixture-generating `lavfi` input device:
+This command runs the full suite against an explicitly selected distribution.
 
 ```bash
 BBT_DISTRIBUTION_VALIDATION=1 \
@@ -377,9 +376,8 @@ tests do not silently skip. The helper prints resolved paths, FFmpeg/ffprobe
 versions and build configuration, binary hashes, BBT source revision, host
 platform, and the source-built BBT executable under test.
 
-On Windows, run `scripts/build.sh` for the strict Deckard release checks and
-packaged smoke test. The [toolchain testing guide](docs/testing/toolchain.md)
-lists the Windows test targets that generate fixtures without `lavfi`.
+On Windows, `scripts/build.sh` runs the strict Deckard release checks and
+packaged smoke test. See the [toolchain testing guide](docs/testing/toolchain.md).
 
 For the current macOS EmbeddedTools bundle, the invocation is (the bundle must
 also receive `atracdenc-aal` before strict validation can pass):

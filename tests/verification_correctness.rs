@@ -17,10 +17,11 @@ fn generate_flac(
     tools: &Toolchain,
     path: &Path,
     sample_rate: u32,
-    duration: &str,
+    duration: f64,
     bits: u32,
     channels: u8,
 ) {
+    let wav = common::fixtures::tone_wav(sample_rate, channels, duration);
     let sample_fmt = if bits == 24 { "s32" } else { "s16" };
     let status = tools
         .ffmpeg()
@@ -28,10 +29,8 @@ fn generate_flac(
             "-v",
             "error",
             "-y",
-            "-f",
-            "lavfi",
             "-i",
-            &format!("sine=frequency=440:sample_rate={sample_rate}:duration={duration}"),
+            wav.to_str().unwrap(),
             "-ar",
             &sample_rate.to_string(),
             "-ac",
@@ -50,16 +49,15 @@ fn generate_flac(
 }
 
 fn generate_audio(tools: &Toolchain, codec: &str, path: &Path) {
+    let wav = common::fixtures::tone_wav(44_100, 2, 2.0);
     let status = tools
         .ffmpeg()
         .args([
             "-v",
             "error",
             "-y",
-            "-f",
-            "lavfi",
             "-i",
-            "sine=frequency=440:sample_rate=44100:duration=2",
+            wav.to_str().unwrap(),
             "-ar",
             "44100",
             "-ac",
@@ -157,7 +155,7 @@ fn misleading_container_and_codec_are_rejected() {
     };
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source.flac");
-    generate_flac(&tools, &source, 44100, "2", 16, 2);
+    generate_flac(&tools, &source, 44100, 2.0, 16, 2);
     let mp3 = dir.path().join("fixture.mp3");
     generate_audio(&tools, "libmp3lame", &mp3);
     let aac = dir.path().join("fixture-aac.m4a");
@@ -228,7 +226,7 @@ fn wrong_sample_rate_channels_and_duration_are_rejected() {
     };
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source.flac");
-    generate_flac(&tools, &source, 44100, "10", 16, 2);
+    generate_flac(&tools, &source, 44100, 10.0, 16, 2);
     let output = dir.path().join("expected.flac");
     let manifest = dir.path().join("manifest.json");
     transcode(
@@ -251,7 +249,7 @@ fn wrong_sample_rate_channels_and_duration_are_rejected() {
     fs::copy(&output, &base).unwrap();
 
     let wrong_rate = dir.path().join("wrong-rate.flac");
-    generate_flac(&tools, &wrong_rate, 44100, "10", 16, 2);
+    generate_flac(&tools, &wrong_rate, 44100, 10.0, 16, 2);
     fs::copy(&wrong_rate, &output).unwrap();
     let status = assert_verify_status(&tools, &manifest, 2, "shape_mismatch");
     assert!(
@@ -261,7 +259,7 @@ fn wrong_sample_rate_channels_and_duration_are_rejected() {
 
     fs::copy(&base, &output).unwrap();
     let wrong_channels = dir.path().join("wrong-channels.flac");
-    generate_flac(&tools, &wrong_channels, 48000, "10", 16, 1);
+    generate_flac(&tools, &wrong_channels, 48000, 10.0, 16, 1);
     fs::copy(&wrong_channels, &output).unwrap();
     let status = assert_verify_status(&tools, &manifest, 2, "shape_mismatch");
     assert!(
@@ -271,7 +269,7 @@ fn wrong_sample_rate_channels_and_duration_are_rejected() {
 
     fs::copy(&base, &output).unwrap();
     let short = dir.path().join("short.flac");
-    generate_flac(&tools, &short, 48000, "2", 16, 2);
+    generate_flac(&tools, &short, 48000, 2.0, 16, 2);
     fs::copy(&short, &output).unwrap();
     assert_verify_status(&tools, &manifest, 2, "duration_mismatch");
 }
@@ -283,7 +281,7 @@ fn valid_aliases_verify_against_measured_artifacts() {
     };
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source.flac");
-    generate_flac(&tools, &source, 44100, "2", 16, 2);
+    generate_flac(&tools, &source, 44100, 2.0, 16, 2);
 
     let cases: &[(&str, &str, &[&str])] = &[
         ("flac", "out.flac", &["--codec", "flac"]),
@@ -391,7 +389,7 @@ fn zero_priming_mismatch_is_rejected() {
     };
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source.flac");
-    generate_flac(&tools, &source, 44100, "2", 16, 2);
+    generate_flac(&tools, &source, 44100, 2.0, 16, 2);
     let output = dir.path().join("book.m4b");
     let manifest = dir.path().join("manifest.json");
     transcode(
@@ -461,7 +459,7 @@ fn legacy_contract_is_weaker_than_measured_contract() {
     };
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source.flac");
-    generate_flac(&tools, &source, 44100, "10", 16, 2);
+    generate_flac(&tools, &source, 44100, 10.0, 16, 2);
     let output = dir.path().join("expected.flac");
     let manifest = dir.path().join("manifest.json");
     let mut manifest_json = transcode(
@@ -483,7 +481,7 @@ fn legacy_contract_is_weaker_than_measured_contract() {
     assert_eq!(manifest_json["artifacts"][0]["verification_scope"], "full");
 
     let wrong = dir.path().join("wrong.flac");
-    generate_flac(&tools, &wrong, 44100, "10", 16, 2);
+    generate_flac(&tools, &wrong, 44100, 10.0, 16, 2);
     fs::copy(&wrong, &output).unwrap();
     assert_verify_status(&tools, &manifest, 2, "shape_mismatch");
 
@@ -516,7 +514,7 @@ fn carried_forward_is_validated_and_counts_as_success() {
     };
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source.flac");
-    generate_flac(&tools, &source, 44100, "10", 16, 2);
+    generate_flac(&tools, &source, 44100, 10.0, 16, 2);
     let output = dir.path().join("expected.flac");
     let manifest1 = dir.path().join("manifest1.json");
     transcode(
@@ -560,7 +558,7 @@ fn carried_forward_is_validated_and_counts_as_success() {
 
     fs::copy(&base, &output).unwrap();
     let wrong = dir.path().join("wrong.flac");
-    generate_flac(&tools, &wrong, 44100, "10", 16, 2);
+    generate_flac(&tools, &wrong, 44100, 10.0, 16, 2);
     fs::copy(&wrong, &output).unwrap();
     let status = assert_verify_status(&tools, &manifest2, 2, "shape_mismatch");
     assert!(
@@ -590,7 +588,7 @@ fn failed_validation_does_not_publish_or_replace_destination() {
     };
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source.flac");
-    generate_flac(&tools, &source, 44100, "2", 16, 2);
+    generate_flac(&tools, &source, 44100, 2.0, 16, 2);
     let output_dir = dir.path().join("out");
     fs::create_dir_all(&output_dir).unwrap();
     let output = output_dir.join("result.flac");
@@ -666,7 +664,7 @@ fn missing_empty_and_malformed_artifacts_are_reported() {
     };
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source.flac");
-    generate_flac(&tools, &source, 44100, "2", 16, 2);
+    generate_flac(&tools, &source, 44100, 2.0, 16, 2);
     let output = dir.path().join("out.flac");
     let manifest = dir.path().join("manifest.json");
     transcode(
@@ -694,7 +692,7 @@ fn lossy_and_float_measurements_are_not_required_to_be_integer() {
     };
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source.flac");
-    generate_flac(&tools, &source, 44100, "2", 16, 2);
+    generate_flac(&tools, &source, 44100, 2.0, 16, 2);
 
     let cases: &[(&str, &str, &[&str])] = &[
         (

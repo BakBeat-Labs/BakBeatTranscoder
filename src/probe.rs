@@ -1733,6 +1733,11 @@ fn codec_type_to_str(codec: CodecType) -> &'static str {
 }
 
 #[cfg(test)]
+#[path = "../tests/common/fixtures.rs"]
+#[allow(dead_code)]
+mod fixtures;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::graph::MediaType;
@@ -2081,22 +2086,11 @@ mod tests {
         };
         let dir = tempfile::tempdir().unwrap();
         let primed = dir.path().join("primed.m4b");
+        let wav = super::fixtures::tone_wav(44_100, 2, 1.0);
         assert!(Command::new(ffmpeg)
-            .args([
-                "-y",
-                "-f",
-                "lavfi",
-                "-i",
-                "sine=frequency=440:sample_rate=44100:duration=1",
-                "-ac",
-                "2",
-                "-c:a",
-                "aac",
-                "-b:a",
-                "128k",
-                "-f",
-                "ipod",
-            ])
+            .args(["-y", "-i"])
+            .arg(&wav)
+            .args(["-c:a", "aac", "-b:a", "128k", "-f", "ipod",])
             .arg(&primed)
             .status()
             .unwrap()

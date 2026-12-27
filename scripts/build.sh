@@ -701,19 +701,7 @@ if [[ "$validate" -eq 1 ]]; then
   export BBT_ATRACDENC_AAL_PATH="$(native_path "$PWD/dist/atracdenc-aal$exe")"
   export PATH="$PWD/dist:$PATH"
   configure_msvc_linker
-  if [[ "$host_os" == "windows" ]]; then
-    # The Deckard production FFmpeg is intentionally built without lavfi and
-    # test source filters (sine/testsrc/aevalsrc/noise). Run the unit test suite
-    # (excluding the one unit test that generates an AAC fixture via lavfi)
-    # and the audio, DSD and AMV integration tests that generate raw fixtures.
-    cargo test --locked --bin bbt -- --nocapture \
-      --skip probe::tests::verify_rejects_native_ffmpeg_aac_priming
-    cargo test --locked --test dsd_transcode
-    cargo test --locked --test audio_processing -- --nocapture
-    cargo test --locked --test amv_transcode -- --nocapture
-  else
-    cargo test --locked -- --nocapture
-  fi
+  cargo test --locked -- --nocapture
 
   echo ""
   echo "=== generating corresponding source ==="

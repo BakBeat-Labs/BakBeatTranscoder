@@ -29,13 +29,22 @@ fn tools() -> Option<Toolchain> {
 
 /// Full-scale noise plus tones, so prediction and the raw fallback both run.
 fn fixture(tools: &Toolchain, path: &Path, rate: u32, channels: u8, sample_format: &str) {
-    let expr = "if(lt(t,0.1),2*random(0)-1,0.8*sin(2*PI*997*t))";
-    let layout = if channels == 1 { "mono" } else { "stereo" };
-    let exprs = vec![expr; usize::from(channels)].join("|");
+    let bits = if sample_format == "s32" { 24 } else { 16 };
+    let peak = (1_i32 << (bits - 1)) - 1;
+    let wav = path.with_extension("wav");
+    let mut seed = 1_u32;
+    common::fixtures::write_pcm_wav(&wav, rate, channels, bits, rate * 37 / 100, |frame| {
+        if frame < rate / 10 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            return (seed >> (32 - bits)) as i32 - peak - 1;
+        }
+        let phase = std::f64::consts::TAU * 997.0 * f64::from(frame) / f64::from(rate);
+        (0.8 * f64::from(peak) * phase.sin()).round() as i32
+    });
     let status = tools
         .ffmpeg()
-        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
-        .arg(format!("aevalsrc='{exprs}':s={rate}:c={layout}:d=0.37"))
+        .args(["-v", "error", "-y", "-i"])
+        .arg(wav)
         .args(["-c:a", "flac", "-sample_fmt", sample_format])
         .args(["-metadata", "title=fixture"])
         .arg(path)
