@@ -17,6 +17,8 @@ use crate::cli::{AudioInputArgs, DecodeArgs, ExtractArtworkArgs, RemuxArgs};
 use crate::spec::TranscodeSpec;
 use crate::{aal, binaries, dsdiff, mp4_aac, planner, probe};
 
+mod oma;
+
 const RAW_PCM: &[&str] = &[
     "alaw", "f32be", "f32le", "f64be", "f64le", "mulaw", "s16be", "s16le", "s24be", "s24le",
     "s32be", "s32le", "s8", "u16be", "u16le", "u24be", "u24le", "u32be", "u32le", "u8",
@@ -419,7 +421,7 @@ fn decode_pcm(path: &Path, options: &[String], args: &DecodeArgs, wav: &Path) ->
 
 pub fn remux(args: &RemuxArgs, json_output: bool) -> Result<()> {
     let path = local_file(&args.source.input)?;
-    let options = input_options(&args.source)?;
+    let mut options = input_options(&args.source)?;
     ensure!(
         aal::inspect(&path)?.is_none(),
         "ATRAC Advanced Lossless packets cannot be remuxed; use decode or transcode"
@@ -450,7 +452,24 @@ pub fn remux(args: &RemuxArgs, json_output: bool) -> Result<()> {
         args.tags.is_empty() || profile.tag_containers.iter().any(|id| id == muxer),
         "{muxer} does not support writing tags in BBT"
     );
-    let details = inspect_streams(&path, &options)?;
+    let temp = tempfile::tempdir_in(destination_parent(&args.output)?)?;
+    let normalized = if options.windows(2).any(|pair| pair == ["-f", "oma"]) {
+        oma::normalize_for_remux(&path, temp.path())?
+    } else {
+        None
+    };
+    let input_path = if let Some((path, format)) = &normalized {
+        options = vec![
+            "-format_whitelist".into(),
+            (*format).into(),
+            "-f".into(),
+            (*format).into(),
+        ];
+        path.as_path()
+    } else {
+        path.as_path()
+    };
+    let details = inspect_streams(input_path, &options)?;
     let source_audio: Vec<_> = audio_streams(&details).collect();
     ensure!(
         !source_audio.is_empty(),
@@ -464,7 +483,7 @@ pub fn remux(args: &RemuxArgs, json_output: bool) -> Result<()> {
             path.display()
         );
     }
-    input(&mut command, &path, &options);
+    input(&mut command, input_path, &options);
     if let Some(image) = &args.artwork {
         let image = local_file(image)?;
         input(&mut command, &image, &artwork_input_options(&image)?);
@@ -507,7 +526,6 @@ pub fn remux(args: &RemuxArgs, json_output: bool) -> Result<()> {
     if muxer == "aiff" {
         command.args(["-write_id3v2", "1"]);
     }
-    let temp = tempfile::tempdir_in(destination_parent(&args.output)?)?;
     let staged = temp.path().join("remuxed");
     command.args(["-f", muxer]).arg(&staged);
     if streams(&details).count() == 1

@@ -841,3 +841,152 @@ fn g726_short_final_packets_and_legacy_same_container_copies_are_valid() {
         }
     }
 }
+
+#[test]
+fn oma_remux_preserves_frames_tags_and_cover_art() {
+    use id3::frame::EncapsulatedObject;
+    use id3::{Tag, TagLike, Version};
+
+    let Some(tools) = Toolchain::media() else {
+        return;
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let pcm = pcm_fixture(dir);
+    let cover = hex::decode("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63606060f80f00010401005fe5c34b0000000049454e44ae426082").unwrap();
+    let mut tag = Tag::new();
+    tag.set_title("OMA fixture");
+    tag.set_artist("Fixture artist");
+    tag.add_frame(id3::frame::ExtendedText {
+        description: "OMG_TRACK".into(),
+        value: "3".into(),
+    });
+    tag.add_frame(EncapsulatedObject {
+        mime_type: "image/png".into(),
+        filename: String::new(),
+        description: "OMG_FENCA1".into(),
+        data: cover.clone(),
+    });
+    let mut prefix = Vec::new();
+    tag.write_to(&mut prefix, Version::Id3v23).unwrap();
+    prefix[..3].copy_from_slice(b"ea3");
+
+    let caps = json(&tools, dir, &["capabilities"]);
+    for (id, codec, encoder, raw_format, muxer, output) in [
+        (3, "mp3", "libmp3lame", "mp3", "mp3", "result.mp3"),
+        (2, "aac", "aac", "adts", "ipod", "result.m4a"),
+        (4, "pcm_s16be", "pcm_s16be", "s16be", "aiff", "result.aiff"),
+    ] {
+        if !tools.strict && caps["codecs"]["encode"][codec].is_null() {
+            continue;
+        }
+        let mut raw_args = vec!["-f", raw_format];
+        if codec == "mp3" {
+            raw_args.extend(["-write_xing", "0", "-id3v2_version", "0"]);
+        }
+        let mut encode = tools.ffmpeg();
+        encode.current_dir(dir).args([
+            "-v",
+            "error",
+            "-xerror",
+            "-i",
+            "source.wav",
+            "-c:a",
+            encoder,
+        ]);
+        if codec == "mp3" {
+            encode.args(["-q:a", "4"]);
+        }
+        let audio = if codec == "pcm_s16be" {
+            // A valid final 64-byte OMA read after a full 1024-byte read.
+            pcm[..1088]
+                .chunks_exact(2)
+                .flat_map(|pair| [pair[1], pair[0]])
+                .collect()
+        } else {
+            success(encode.args(&raw_args).arg("pipe:1")).stdout
+        };
+        assert_ne!(audio.len() % 1024, 0);
+        let mut header = [0; 96];
+        header[..8].copy_from_slice(b"EA3\x02\0\x60\xff\xff");
+        header[32] = id;
+        let mut source = prefix.clone();
+        source.extend_from_slice(&header);
+        source.extend_from_slice(&audio);
+        fs::write(dir.join("source.oma"), &source).unwrap();
+
+        bbt(
+            &tools,
+            dir,
+            &["remux", "source.oma", output, "--container", muxer],
+        );
+        let facts = json(&tools, dir, &["inspect-audio", output]);
+        assert_eq!(facts["audio_streams"][0]["codec"], codec);
+        let tags = &facts["summary"]["tags"];
+        assert_eq!(tags["title"], "OMA fixture");
+        assert_eq!(tags["artist"], "Fixture artist");
+        assert_eq!(tags["track"], "3");
+        let picture = format!("{output}.png");
+        bbt(&tools, dir, &["extract-artwork", output, &picture]);
+        assert_eq!(fs::read(dir.join(picture)).unwrap(), cover);
+        let copied = success(
+            tools
+                .ffmpeg()
+                .current_dir(dir)
+                .args([
+                    "-v", "error", "-xerror", "-i", output, "-map", "0:a:0", "-c:a", "copy",
+                ])
+                .args(&raw_args)
+                .arg("pipe:1"),
+        );
+        assert_eq!(copied.stdout, audio);
+        success(tools.ffmpeg().current_dir(dir).args([
+            "-v", "error", "-xerror", "-i", output, "-map", "0:a:0", "-f", "null", "-",
+        ]));
+
+        if codec == "aac" {
+            let packet_data: Value = serde_json::from_slice(
+                &success(tools.ffprobe().current_dir(dir).args([
+                    "-v",
+                    "error",
+                    "-select_streams",
+                    "a:0",
+                    "-show_entries",
+                    "packet=dts,duration",
+                    "-of",
+                    "json",
+                    output,
+                ]))
+                .stdout,
+            )
+            .unwrap();
+            let packets = packet_data["packets"].as_array().unwrap();
+            assert!(packets.len() > 1);
+            for pair in packets.windows(2) {
+                let next_dts =
+                    pair[0]["dts"].as_i64().unwrap() + pair[0]["duration"].as_i64().unwrap();
+                assert_eq!(pair[1]["dts"], next_dts);
+            }
+        }
+
+        assert_eq!(fs::read(dir.join("source.oma")).unwrap(), source);
+        let error = if codec == "pcm_s16be" {
+            source.pop();
+            "incomplete sample frame"
+        } else {
+            source[prefix.len() + 6..prefix.len() + 8].fill(0);
+            "protected OMA"
+        };
+        fs::write(dir.join("invalid.oma"), source).unwrap();
+        let target = format!("invalid.{output}");
+        let rejected = tools
+            .bbt()
+            .current_dir(dir)
+            .args(["remux", "invalid.oma", &target, "--container", muxer])
+            .output()
+            .unwrap();
+        assert!(!rejected.status.success());
+        assert!(String::from_utf8_lossy(&rejected.stderr).contains(error));
+        assert!(!dir.join(target).exists());
+    }
+}
