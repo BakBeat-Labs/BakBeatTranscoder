@@ -320,12 +320,18 @@ cache_key() {
     ffmpeg)
       py - "$platform" <<'PY'
 import hashlib, json, sys
+from pathlib import Path
 d = json.load(open("toolchain/toolchain.lock.json"))
 p = d["platforms"][sys.argv[1]]
 ff = dict(d["ffmpeg"])
 ff.update(p.get("ffmpeg_override", {}))
 deps = p.get("ffmpeg_dependencies", d["ffmpeg_dependencies"])
 sub = {"ffmpeg": ff, "ffmpeg_dependencies": deps, "platform": p, "audio_profile": d["audio_profile"]}
+if sys.argv[1] == "windows-x86_64":
+    sub["patches_sha256"] = {
+        patch: hashlib.sha256(Path(patch).read_bytes()).hexdigest()
+        for patch in p["patches"]
+    }
 print(hashlib.sha256(json.dumps(sub, sort_keys=True).encode()).hexdigest())
 PY
       find patches -name 'ffmpeg*.patch' -type f -print0 | sort -z | hashfiles
@@ -333,10 +339,7 @@ PY
       hashfile toolchain/audio-profile.json
       hashfile scripts/toolchain/audio_configure.py
       hashfile patches/deckard-disable-protected-oma.patch
-      if [[ "$host_os" == "windows" ]]; then
-        hashfile patches/deckard-windows-enable-ffmetadata.patch
-        hashfile patches/deckard-windows-use-bbt-audio-profile.patch
-      elif [[ "$host_os" == "macos" ]]; then
+      if [[ "$host_os" == "macos" ]]; then
         hashfile patches/deckard-macos-use-bbt-audio-profile.patch
       fi
       if [[ "$host_os" == "windows" ]]; then
