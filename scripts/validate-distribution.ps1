@@ -20,6 +20,7 @@ $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $LockPath = Join-Path $RepoRoot "toolchain\toolchain.lock.json"
 $Lock = Get-Content -Raw $LockPath | ConvertFrom-Json
 $WinPlatform = $Lock.platforms.'windows-x86_64'
+$DeckardVersion = $WinPlatform.ffmpeg_override.version ?? $Lock.ffmpeg.version
 $FfmpegDlls = @($WinPlatform.ffmpeg_override.shared_libraries)
 $RuntimeDlls = @($WinPlatform.msvc_runtime.libraries)
 
@@ -57,8 +58,8 @@ if ($sourceArchives.Count -eq 0) {
 if (-not (Select-String -Path (Join-Path $Dist "THIRD-PARTY-LICENSES") -Pattern "GPL-3.0-or-later" -Quiet)) {
     throw "THIRD-PARTY-LICENSES does not describe the GPL profile"
 }
-if (-not (Select-String -Path (Join-Path $Dist "THIRD-PARTY-LICENSES") -Pattern "9\.1-deckard-p9\.2" -Quiet)) {
-    throw "THIRD-PARTY-LICENSES does not describe the locked Deckard FFmpeg build"
+if (-not (Select-String -Path (Join-Path $Dist "THIRD-PARTY-LICENSES") -Pattern $DeckardVersion -SimpleMatch -Quiet)) {
+    throw "THIRD-PARTY-LICENSES does not describe the locked Deckard FFmpeg build $DeckardVersion"
 }
 if (-not (Select-String -Path (Join-Path $Dist "licenses\ffmpeg\BUILD_INFO.txt") -Pattern "profile=BakBeat" -Quiet)) {
     throw "FFmpeg BUILD_INFO.txt does not describe the BakBeat profile"
@@ -265,9 +266,15 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "bbt --version failed with restricted PATH" }
     $ffmpegVersion = & (Join-Path $Dist "ffmpeg.exe") -hide_banner -version
     if ($LASTEXITCODE -ne 0) { throw "ffmpeg -version failed with restricted PATH" }
+    if ($ffmpegVersion[0] -notmatch ('^ffmpeg version ' + [regex]::Escape($DeckardVersion) + '(?:\s|$)')) {
+        throw "FFmpeg does not report the locked Deckard version $DeckardVersion"
+    }
     $ffmpegVersion | Select-Object -First 6
     $ffprobeVersion = & (Join-Path $Dist "ffprobe.exe") -hide_banner -version
     if ($LASTEXITCODE -ne 0) { throw "ffprobe -version failed with restricted PATH" }
+    if ($ffprobeVersion[0] -notmatch ('^ffprobe version ' + [regex]::Escape($DeckardVersion) + '(?:\s|$)')) {
+        throw "FFprobe does not report the locked Deckard version $DeckardVersion"
+    }
     $ffprobeVersion | Select-Object -First 2
     $atracdencHelp = & (Join-Path $Dist "atracdenc.exe") -h
     if ($LASTEXITCODE -ne 0) { throw "atracdenc -h failed with restricted PATH" }
