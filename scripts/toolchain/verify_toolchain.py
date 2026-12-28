@@ -135,12 +135,12 @@ def validate_dependency_list(kind: str, deps: object) -> None:
             fail(f"{kind} {name}: license is missing")
 
 
-def validate_platform_override(platform_name: str, platform: dict) -> None:
+def validate_platform_override(platform_name: str, platform: dict, ffmpeg: dict) -> None:
     override = platform.get("ffmpeg_override")
     if override is not None:
         if not isinstance(override, dict):
             fail(f"platform {platform_name}: ffmpeg_override must be an object")
-        validate_source_entry("ffmpeg", f"{platform_name}.ffmpeg_override", override)
+        validate_source_entry("ffmpeg", f"{platform_name}.ffmpeg_override", ffmpeg | override)
         if not override.get("license"):
             fail(f"platform {platform_name}: ffmpeg_override license is missing")
         if "upstream_revision" in override and not HEX40.match(str(override["upstream_revision"])):
@@ -233,7 +233,7 @@ def validate_manifest(manifest: dict) -> dict:
         else:
             if not entry.get("ffmpeg"):
                 fail(f"platform {name}: source build does not name an ffmpeg component")
-        validate_platform_override(name, entry)
+        validate_platform_override(name, entry, ffmpeg)
         effective = resolve_ffmpeg(manifest, name)
         if not effective.get("required_encoders"):
             fail(f"platform {name}: effective ffmpeg required_encoders is empty")

@@ -1,0 +1,900 @@
+diff --git a/scripts/build_win64_bakbeat_deps.ps1 b/scripts/build_win64_bakbeat_deps.ps1
+new file mode 100644
+index 0000000..387f413
+--- /dev/null
++++ b/scripts/build_win64_bakbeat_deps.ps1
+@@ -0,0 +1,467 @@
++param(
++    [Parameter(Mandatory=$true)][string]$WorkDir,
++    [Parameter(Mandatory=$true)][string]$Vcvars,
++    [Parameter(Mandatory=$true)][string]$VsCmake,
++    [Parameter(Mandatory=$true)][string]$VsNinja,
++    [Parameter(Mandatory=$true)][string]$GitBash,
++    [Parameter(Mandatory=$true)][string]$MsvcHostBin,
++    [Parameter(Mandatory=$true)][string]$ClPathMap,
++    [Parameter(Mandatory=$true)][string]$PcDir,
++    [int]$Jobs = 6,
++    [switch]$Force
++)
++
++$ErrorActionPreference = "Stop"
++
++function To-Unix([string]$p) {
++    $p = $p -replace '\\', '/'
++    if ($p -match '^([A-Za-z]):/(.*)$') { return "/$($matches[1].ToLower())/$($matches[2])" }
++    return $p
++}
++
++function Write-Text([string]$path, [string]$text) {
++    [IO.File]::WriteAllText($path, ($text -replace "`r`n", "`n"), (New-Object System.Text.UTF8Encoding($false)))
++}
++
++$depsSrc   = Join-Path $WorkDir "deps\bakbeat-src"
++$prefix    = Join-Path $WorkDir "deps\prefix-bakbeat"
++$buildRoot = Join-Path $WorkDir "deps-build-bakbeat"
++$toolsDir  = Join-Path $WorkDir "bakbeat-tools"
++$licDir    = Join-Path $WorkDir "deps\licenses-bakbeat"
++New-Item -ItemType Directory -Force -Path $depsSrc, $prefix, $buildRoot, $toolsDir, $licDir, $PcDir | Out-Null
++
++$prefixW = $prefix -replace '\\', '/'
++$toolsUnix = To-Unix $toolsDir
++$gitUsrBin = Join-Path (Split-Path (Split-Path $GitBash -Parent) -Parent) "usr\bin"
++
++# Wrapper scripts for MSVC command-line compatibility with libvpx's build system.
++Write-Text (Join-Path $toolsDir "clwrap.sh") @'
++#!/usr/bin/env bash
++set -euo pipefail
++export MSYS2_ARG_CONV_EXCL='*'
++winpath() {
++  local p="$1"
++  if [[ "$p" =~ ^(-[IL])/(.*)$ ]]; then echo "${BASH_REMATCH[1]}$(cygpath -m "/${BASH_REMATCH[2]}")"
++  elif [[ "$p" == /* ]]; then cygpath -m "$p"
++  else echo "$p"; fi
++}
++args=()
++out=""
++compile=0
++preprocess=0
++while [ $# -gt 0 ]; do
++  case "$1" in
++    -o) out="$2"; shift 2 ;;
++    -c) compile=1; args+=("$1"); shift ;;
++    -E) preprocess=1; args+=("$1"); shift ;;
++    -mavx512f|-mavx512cd|-mavx512bw|-mavx512dq|-mavx512vl) args+=("-arch:AVX512"); shift ;;
++    -mavx2) args+=("-arch:AVX2"); shift ;;
++    -mavx) args+=("-arch:AVX"); shift ;;
++    -msse2|-msse3|-mssse3|-msse4.1|-mmmx) shift ;;
++    *) args+=("$(winpath "$1")"); shift ;;
++  esac
++done
++if [ -n "$out" ]; then
++  out="$(winpath "$out")"
++  if [ "$compile" -eq 1 ]; then args+=("-Fo$out")
++  elif [ "$preprocess" -eq 1 ]; then args+=("-Fi$out")
++  else args+=("-Fe$out"); fi
++fi
++exec cl "${args[@]}"
++'@
++
++Write-Text (Join-Path $toolsDir "arwrap.sh") @'
++#!/usr/bin/env bash
++set -euo pipefail
++export MSYS2_ARG_CONV_EXCL='*'
++winpath() {
++  local p="$1"
++  if [[ "$p" == /* ]]; then cygpath -m "$p"; else echo "$p"; fi
++}
++out=""
++objs=()
++for a in "$@"; do
++  case "$a" in
++    -*) ;;
++    *) a="$(winpath "$a")"; if [ -z "$out" ]; then out="$a"; else objs+=("$a"); fi ;;
++  esac
++done
++exec lib.exe -nologo "-out:$out" "${objs[@]}"
++'@
++
++Write-Text (Join-Path $toolsDir "ldwrap.sh") @'
++#!/usr/bin/env bash
++set -euo pipefail
++export MSYS2_ARG_CONV_EXCL='*'
++winpath() {
++  local p="$1"
++  if [[ "$p" == /* ]]; then cygpath -m "$p"; else echo "$p"; fi
++}
++args=()
++out=""
++while [ $# -gt 0 ]; do
++  case "$1" in
++    -o) out="$2"; shift 2 ;;
++    *) args+=("$(winpath "$1")"); shift ;;
++  esac
++done
++if [ -n "$out" ]; then
++  out="$(winpath "$out")"
++  exec cl "${args[@]}" "-Fe$out"
++else
++  exec cl "${args[@]}"
++fi
++'@
++
++$downloads = @(
++    @{ Name = "x264-b35605ac.tar.gz"; Url = "https://code.videolan.org/videolan/x264/-/archive/b35605ace3ddf7c1a5d67a2eb553f034aef41d55/x264-b35605ace3ddf7c1a5d67a2eb553f034aef41d55.tar.gz"; Sha = "CD71A7515B0E9A012E1AC9B1F8415BEBCAF6FC97D4DB32286642AC4C0FBE24F9" },
++    @{ Name = "x265-4.1.tar.gz"; Url = "https://bitbucket.org/multicoreware/x265_git/get/4.1.tar.gz"; Sha = "7D23CDCDBD510728202C0DFBF7C51EDA26A395DE2096C504C2B10D6035711102" },
++    @{ Name = "xvidcore-1.3.7.tar.bz2"; Url = "https://downloads.xvid.com/downloads/xvidcore-1.3.7.tar.bz2"; Sha = "AEEAAE952D4DB395249839A3BD03841D6844843F5A4F84C271FF88F7AA1ACFF7" },
++    @{ Name = "lame-59a722d.tar.gz"; Url = "https://github.com/zlargon/lame/archive/59a722d49e9f2bea65917dcdd17b94c710a02f0c.tar.gz"; Sha = "21ADA00B0462243AEEF17F7BA35D8DEB75C8F10DB2B6DE49039CA34ABC1CDF85" },
++    @{ Name = "ogg-be05b13.tar.gz"; Url = "https://github.com/xiph/ogg/archive/be05b13e98b048f0b5a0f5fa8ce514d56db5f822.tar.gz"; Sha = "B2FF5C003E5697507169F7D614D64DC4E8BF030C85AD081BEC75C164566F8246" },
++    @{ Name = "vorbis-0657aee.tar.gz"; Url = "https://github.com/xiph/vorbis/archive/0657aee69dec8508a0011f47f3b69d7538e9d262.tar.gz"; Sha = "6CCC3FA4CFD3072F9A772025CC8FD712098D081C00171B09B6627FFCED7FAA88" },
++    @{ Name = "opus-ddbe483.tar.gz"; Url = "https://github.com/xiph/opus/archive/ddbe48383984d56acd9e1ab6a090c54ca6b735a6.tar.gz"; Sha = "18E9D9E26565E279753AAFB6823A482EF85EA9FDDBFDCDBFF8FD095B12DD96B6" },
++    @{ Name = "libvpx-1.15.2.tar.gz"; Url = "https://github.com/webmproject/libvpx/archive/refs/tags/v1.15.2.tar.gz"; Sha = "26FCD3DB88045DEE380E581862A6EF106F49B74B6396EE95C2993A260B4636AA" }
++)
++
++foreach ($d in $downloads) {
++    $path = Join-Path $depsSrc $d.Name
++    if (-not (Test-Path -LiteralPath $path)) {
++        Write-Host "Downloading $($d.Name)..."
++        $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
++        if ($curl) {
++            & $curl.Source -L --fail --retry 3 -sS -o $path $d.Url
++            if ($LASTEXITCODE -ne 0) { throw "Failed to download $($d.Name)" }
++        } else {
++            Invoke-WebRequest -Uri $d.Url -OutFile $path -UseBasicParsing
++        }
++    }
++    $actual = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
++    if ($actual -ne $d.Sha) { throw "SHA-256 mismatch for $($d.Name): expected $($d.Sha), got $actual" }
++}
++
++function Ensure-Extracted([string]$archive, [string]$dest, [string]$marker) {
++    if (-not (Test-Path -LiteralPath (Join-Path $dest $marker))) {
++        New-Item -ItemType Directory -Force -Path $dest | Out-Null
++        & tar.exe -xf (Join-Path $depsSrc $archive) -C $dest
++        if ($LASTEXITCODE -ne 0) { throw "Failed to extract $archive" }
++    }
++}
++
++Ensure-Extracted "x264-b35605ac.tar.gz" $depsSrc "x264-b35605ace3ddf7c1a5d67a2eb553f034aef41d55\configure"
++Ensure-Extracted "x265-4.1.tar.gz" $depsSrc "multicoreware-x265_git-1d117bed4747\source\CMakeLists.txt"
++Ensure-Extracted "xvidcore-1.3.7.tar.bz2" $depsSrc "xvidcore\src\xvid.c"
++Ensure-Extracted "lame-59a722d.tar.gz" $depsSrc "lame-59a722d49e9f2bea65917dcdd17b94c710a02f0c\libmp3lame\lame.c"
++Ensure-Extracted "ogg-be05b13.tar.gz" $depsSrc "ogg-be05b13e98b048f0b5a0f5fa8ce514d56db5f822\CMakeLists.txt"
++Ensure-Extracted "vorbis-0657aee.tar.gz" $depsSrc "vorbis-0657aee69dec8508a0011f47f3b69d7538e9d262\CMakeLists.txt"
++Ensure-Extracted "opus-ddbe483.tar.gz" $depsSrc "opus-ddbe48383984d56acd9e1ab6a090c54ca6b735a6\CMakeLists.txt"
++Ensure-Extracted "libvpx-1.15.2.tar.gz" $depsSrc "libvpx-1.15.2\configure"
++
++$aomSrc = Join-Path $depsSrc "libaom-10aece4"
++if (-not (Test-Path -LiteralPath (Join-Path $aomSrc "CMakeLists.txt"))) {
++    if (Test-Path -LiteralPath $aomSrc) { Remove-Item -LiteralPath $aomSrc -Recurse -Force }
++    & git clone --filter=blob:none --no-checkout https://aomedia.googlesource.com/aom $aomSrc
++    if ($LASTEXITCODE -ne 0) { throw "Failed to clone libaom" }
++    & git -C $aomSrc fetch --depth 1 origin 10aece4157eb79315da205f39e19bf6ab3ee30d0
++    if ($LASTEXITCODE -ne 0) { throw "Failed to fetch libaom 10aece4" }
++    & git -C $aomSrc checkout --detach FETCH_HEAD
++    if ($LASTEXITCODE -ne 0) { throw "Failed to checkout libaom 10aece4" }
++}
++
++$x264Src = Join-Path $depsSrc "x264-b35605ace3ddf7c1a5d67a2eb553f034aef41d55"
++$x265Root = Join-Path $depsSrc "multicoreware-x265_git-1d117bed4747"
++$x265Src = Join-Path $x265Root "source"
++$xvidSrc = Join-Path $depsSrc "xvidcore"
++$lameSrc = Join-Path $depsSrc "lame-59a722d49e9f2bea65917dcdd17b94c710a02f0c"
++$oggSrc = Join-Path $depsSrc "ogg-be05b13e98b048f0b5a0f5fa8ce514d56db5f822"
++$vorbisSrc = Join-Path $depsSrc "vorbis-0657aee69dec8508a0011f47f3b69d7538e9d262"
++$opusSrc = Join-Path $depsSrc "opus-ddbe48383984d56acd9e1ab6a090c54ca6b735a6"
++$vpxSrc = Join-Path $depsSrc "libvpx-1.15.2"
++
++function Invoke-CmakeBuild([string]$name, [string]$src, [string]$extraArgs) {
++    $bld = Join-Path $buildRoot $name
++    if ($Force -and (Test-Path -LiteralPath $bld)) { Remove-Item -LiteralPath $bld -Recurse -Force }
++    New-Item -ItemType Directory -Force -Path $bld | Out-Null
++    $bat = Join-Path $buildRoot "build_$name.cmd"
++    $text = @'
++@echo off
++call "__VCVARS__" >nul
++if errorlevel 1 exit /b 1
++set "PATH=__GITUSRBIN__;%PATH%"
++set "CL=__CLPATHMAP__"
++"__CMAKE__" -S "__SRC__" -B "__BLD__" -G Ninja -DCMAKE_MAKE_PROGRAM="__NINJA__" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="__PREFIX__" -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL -DCMAKE_POLICY_VERSION_MINIMUM=3.5 __EXTRA__
++if errorlevel 1 exit /b 1
++"__CMAKE__" --build "__BLD__" -j __JOBS__
++if errorlevel 1 exit /b 1
++"__CMAKE__" --install "__BLD__"
++if errorlevel 1 exit /b 1
++'@
++    $text = $text.Replace("__VCVARS__", $Vcvars).Replace("__GITUSRBIN__", $gitUsrBin).Replace("__CLPATHMAP__", $ClPathMap).Replace("__CMAKE__", $VsCmake).Replace("__NINJA__", $VsNinja).Replace("__SRC__", $src).Replace("__BLD__", $bld).Replace("__PREFIX__", $prefix).Replace("__EXTRA__", $extraArgs).Replace("__JOBS__", "$Jobs")
++    Write-Text $bat $text
++    cmd /c "`"$bat`""
++    if ($LASTEXITCODE -ne 0) { throw "$name build failed" }
++}
++
++function Invoke-BashBuild([string]$name, [string]$scriptText) {
++    $script = Join-Path $toolsDir "$name.sh"
++    Write-Text $script $scriptText
++    $uScript = To-Unix $script
++    cmd /c "`"$Vcvars`" >nul && set `"CL=$ClPathMap`" && `"$GitBash`" -lc `"$uScript`""
++    if ($LASTEXITCODE -ne 0) { throw "$name build failed" }
++}
++
++# libogg
++if ($Force -or -not (Test-Path -LiteralPath (Join-Path $prefix "lib\ogg.lib"))) {
++    Invoke-CmakeBuild "ogg" $oggSrc "-DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF -DINSTALL_DOCS=OFF"
++}
++
++# opus
++if ($Force -or -not (Test-Path -LiteralPath (Join-Path $prefix "lib\opus.lib"))) {
++    Invoke-CmakeBuild "opus" $opusSrc "-DBUILD_SHARED_LIBS=OFF -DOPUS_BUILD_SHARED_LIBRARY=OFF -DOPUS_BUILD_TESTING=OFF -DOPUS_BUILD_PROGRAMS=OFF -DOPUS_FIXED_POINT=OFF"
++}
++
++# libvorbis (requires libogg)
++if ($Force -or -not (Test-Path -LiteralPath (Join-Path $prefix "lib\vorbisenc.lib"))) {
++    Invoke-CmakeBuild "vorbis" $vorbisSrc "-DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF -DCMAKE_PREFIX_PATH=`"$prefixW`""
++}
++
++# x265
++if ($Force -or -not (Test-Path -LiteralPath (Join-Path $prefix "lib\x265-static.lib"))) {
++    $cm = Join-Path $x265Src "CMakeLists.txt"
++    $txt = Get-Content -LiteralPath $cm -Raw
++    if ($txt -match 'CMP0025 OLD') {
++        $txt = $txt -replace '(?s)if\(POLICY CMP0025\)\s*cmake_policy\(SET CMP0025 OLD\).*?endif\(\)\s*', ''
++        $txt = $txt -replace '(?s)if\(POLICY CMP0054\)\s*cmake_policy\(SET CMP0054 OLD\).*?endif\(\)\s*', ''
++        Set-Content -LiteralPath $cm -Value $txt -Encoding ASCII
++    }
++    Invoke-CmakeBuild "x265" $x265Src "-DENABLE_SHARED=OFF -DENABLE_CLI=OFF -DENABLE_ASSEMBLY=ON -DENABLE_TESTS=OFF -DENABLE_LIBVMAF=OFF -DENABLE_PIC=OFF"
++}
++
++# libaom
++if ($Force -or -not (Test-Path -LiteralPath (Join-Path $prefix "lib\aom.lib"))) {
++    $opt = Join-Path $aomSrc "build\cmake\aom_optimization.cmake"
++    $txt = Get-Content -LiteralPath $opt -Raw
++    if ($txt -match 'MATCHES "-Ox"') {
++        $txt = $txt -replace 'MATCHES "-Ox"', 'MATCHES "-O"'
++        Set-Content -LiteralPath $opt -Value $txt -Encoding ASCII
++    }
++    Invoke-CmakeBuild "aom" $aomSrc "-DBUILD_SHARED_LIBS=OFF -DENABLE_TESTS=OFF -DENABLE_DOCS=OFF -DENABLE_EXAMPLES=OFF -DENABLE_TOOLS=OFF -DENABLE_NASM=ON -DCONFIG_AV1_ENCODER=1 -DCONFIG_AV1_DECODER=1 -DCONFIG_LIBYUV=0"
++}
++
++# x264
++if ($Force -or -not (Test-Path -LiteralPath (Join-Path $prefix "lib\libx264.lib"))) {
++    $bld = Join-Path $buildRoot "x264"
++    if (Test-Path -LiteralPath $bld) { Remove-Item -LiteralPath $bld -Recurse -Force }
++    New-Item -ItemType Directory -Force -Path $bld | Out-Null
++    $script = @'
++#!/usr/bin/env bash
++set -euo pipefail
++export PATH="__TOOLS__:$PATH"
++cd "__BLD__"
++CC=cl AR=lib.exe RANLIB= "__SRC__/configure" --host=x86_64-w64-mingw32 --prefix="__PREFIX__" --enable-static --disable-cli --disable-shared --disable-opencl --disable-avs --disable-swscale --disable-lavf --disable-ffms --disable-gpac --disable-lsmash --extra-cflags="-MD -D_CRT_SECURE_NO_WARNINGS -DNDEBUG"
++make -j__JOBS__
++make install
++'@
++    $script = $script.Replace("__TOOLS__", $toolsUnix).Replace("__BLD__", (To-Unix $bld)).Replace("__SRC__", (To-Unix $x264Src)).Replace("__PREFIX__", (To-Unix $prefix)).Replace("__JOBS__", "$Jobs")
++    Invoke-BashBuild "x264" $script
++}
++
++# libvpx
++if ($Force -or -not (Test-Path -LiteralPath (Join-Path $prefix "lib\vpx.lib"))) {
++    $bld = Join-Path $buildRoot "vpx"
++    if (Test-Path -LiteralPath $bld) { Remove-Item -LiteralPath $bld -Recurse -Force }
++    New-Item -ItemType Directory -Force -Path $bld | Out-Null
++    $script = @'
++#!/usr/bin/env bash
++set -euo pipefail
++export PATH="__TOOLS__:$PATH"
++cd "__BLD__"
++CC="__TOOLS__/clwrap.sh" CXX="__TOOLS__/clwrap.sh" AR="__TOOLS__/arwrap.sh" LD="__TOOLS__/clwrap.sh" AS=nasm CFLAGS="-MD -D_CRT_SECURE_NO_WARNINGS -O2 -DNDEBUG" CXXFLAGS="-MD -D_CRT_SECURE_NO_WARNINGS -O2 -DNDEBUG" "__SRC__/configure" --target=x86_64-win64-vs17 --prefix="__PREFIX__" --enable-static --disable-examples --disable-tools --disable-docs --disable-unit-tests --disable-webm-io --disable-libyuv --enable-vp8 --enable-vp9 --enable-vp9-highbitdepth --as=nasm
++sed -i 's|/c/|C:/|g' Makefile config.mk libs-*.mk solution-*.mk
++sed -i 's/^CONFIG_DEPENDENCY_TRACKING=.*/CONFIG_DEPENDENCY_TRACKING=/' config.mk libs-*.mk solution-*.mk
++sed -i 's/^ARFLAGS = .*/ARFLAGS =/' config.mk libs-*.mk solution-*.mk
++sed -i 's|^AR = .*|AR = __TOOLS_WIN__/arwrap.sh|' config.mk libs-*.mk solution-*.mk
++find . -name '*.d' -delete
++make -j__JOBS__
++make install
++cp -f libvpx.a "__PREFIX__/lib/vpx.lib"
++'@
++    $script = $script.Replace("__TOOLS__", $toolsUnix).Replace("__TOOLS_WIN__", ($toolsDir -replace '\\', '/')).Replace("__BLD__", (To-Unix $bld)).Replace("__SRC__", (To-Unix $vpxSrc)).Replace("__PREFIX__", (To-Unix $prefix)).Replace("__JOBS__", "$Jobs")
++    Invoke-BashBuild "vpx" $script
++}
++
++# LAME
++if ($Force -or -not (Test-Path -LiteralPath (Join-Path $prefix "lib\mp3lame.lib"))) {
++    $bld = Join-Path $buildRoot "lame"
++    if (Test-Path -LiteralPath $bld) { Remove-Item -LiteralPath $bld -Recurse -Force }
++    New-Item -ItemType Directory -Force -Path $bld | Out-Null
++    $script = @'
++#!/usr/bin/env bash
++set -euo pipefail
++export PATH="__TOOLS__:$PATH"
++SRC="__SRC__"
++BLD="__BLD__"
++BLDW="__BLD_WIN__"
++PFX="__PREFIX__"
++rm -rf "$BLD"
++mkdir -p "$BLD/obj" "$PFX/include/lame" "$PFX/lib/pkgconfig"
++cp "$SRC/configMS.h" "$BLD/config.h"
++SRCS=(VbrTag.c bitstream.c encoder.c fft.c gain_analysis.c id3tag.c lame.c newmdct.c presets.c psymodel.c quantize.c quantize_pvt.c reservoir.c set_get.c tables.c takehiro.c util.c vbrquantize.c version.c vector/xmm_quantize_sub.c)
++OBJS=()
++for f in "${SRCS[@]}"; do
++  obj="$BLD/obj/${f//\//_}.obj"
++  clwrap.sh -nologo -c -MD -O2 -DNDEBUG -DHAVE_CONFIG_H -DWIN32 -D_CRT_SECURE_NO_WARNINGS -D_CRT_SECURE_NO_DEPRECATE -I"$BLDW" -I"__SRC_WIN__/include" -I"__SRC_WIN__/libmp3lame" -I"__SRC_WIN__/libmp3lame/vector" -o "$obj" "$SRC/libmp3lame/$f"
++  OBJS+=("$obj")
++done
++arwrap.sh "$PFX/lib/mp3lame.lib" "${OBJS[@]}"
++cp "$SRC/include/lame.h" "$PFX/include/lame/lame.h"
++'@
++    $script = $script.Replace("__TOOLS__", $toolsUnix).Replace("__SRC__", (To-Unix $lameSrc)).Replace("__SRC_WIN__", ($lameSrc -replace '\\', '/')).Replace("__BLD__", (To-Unix $bld)).Replace("__BLD_WIN__", ($bld -replace '\\', '/')).Replace("__PREFIX__", (To-Unix $prefix))
++    Invoke-BashBuild "lame" $script
++}
++
++# Xvid
++if ($Force -or -not (Test-Path -LiteralPath (Join-Path $prefix "lib\xvidcore.lib"))) {
++    $bld = Join-Path $buildRoot "xvid"
++    if (Test-Path -LiteralPath $bld) { Remove-Item -LiteralPath $bld -Recurse -Force }
++    New-Item -ItemType Directory -Force -Path $bld | Out-Null
++    $script = @'
++#!/usr/bin/env bash
++set -euo pipefail
++export PATH="__TOOLS__:$PATH"
++SRC="__SRC__"
++BLD="__BLD__"
++PFX="__PREFIX__"
++SRCW="__SRC_WIN__"
++rm -rf "$BLD"
++mkdir -p "$BLD/obj" "$PFX/include" "$PFX/lib"
++C_SRCS=(decoder.c encoder.c xvid.c bitstream/bitstream.c bitstream/cbp.c bitstream/mbcoding.c dct/fdct.c dct/idct.c dct/simple_idct.c image/colorspace.c image/image.c image/interpolate8x8.c image/font.c image/postprocessing.c image/qpel.c image/reduced.c motion/estimation_bvop.c motion/estimation_common.c motion/estimation_gmc.c motion/estimation_pvop.c motion/estimation_rd_based.c motion/estimation_rd_based_bvop.c motion/gmc.c motion/motion_comp.c motion/vop_type_decision.c motion/sad.c prediction/mbprediction.c plugins/plugin_single.c plugins/plugin_2pass1.c plugins/plugin_2pass2.c plugins/plugin_lumimasking.c plugins/plugin_dump.c plugins/plugin_psnr.c plugins/plugin_ssim.c plugins/plugin_psnrhvsm.c quant/quant_h263.c quant/quant_matrix.c quant/quant_mpeg.c utils/emms.c utils/mbtransquant.c utils/mem_align.c utils/mem_transfer.c utils/timer.c)
++ASM_SRCS=(bitstream/x86_asm/cbp_mmx.asm bitstream/x86_asm/cbp_sse2.asm dct/x86_asm/fdct_mmx_ffmpeg.asm dct/x86_asm/fdct_mmx_skal.asm dct/x86_asm/fdct_sse2_skal.asm dct/x86_asm/idct_3dne.asm dct/x86_asm/idct_mmx.asm dct/x86_asm/idct_sse2_dmitry.asm image/x86_asm/colorspace_rgb_mmx.asm image/x86_asm/colorspace_yuv_mmx.asm image/x86_asm/colorspace_yuyv_mmx.asm image/x86_asm/interpolate8x8_3dn.asm image/x86_asm/interpolate8x8_3dne.asm image/x86_asm/interpolate8x8_mmx.asm image/x86_asm/interpolate8x8_xmm.asm image/x86_asm/postprocessing_mmx.asm image/x86_asm/postprocessing_sse2.asm image/x86_asm/reduced_mmx.asm image/x86_asm/qpel_mmx.asm image/x86_asm/gmc_mmx.asm image/x86_asm/deintl_sse.asm motion/x86_asm/sad_xmm.asm motion/x86_asm/sad_sse2.asm motion/x86_asm/sad_mmx.asm motion/x86_asm/sad_3dne.asm motion/x86_asm/sad_3dn.asm quant/x86_asm/quantize_h263_mmx.asm quant/x86_asm/quantize_h263_3dne.asm quant/x86_asm/quantize_mpeg_xmm.asm quant/x86_asm/quantize_mpeg_mmx.asm utils/x86_asm/mem_transfer_mmx.asm utils/x86_asm/mem_transfer_3dne.asm utils/x86_asm/interlacing_mmx.asm utils/x86_asm/cpuid.asm plugins/x86_asm/plugin_ssim-a.asm)
++OBJS=()
++for f in "${C_SRCS[@]}"; do
++  obj="$BLD/obj/${f//\//_}.obj"
++  clwrap.sh -nologo -c -MD -O2 -DNDEBUG -DHAVE_PTHREAD -DARCH_IS_X86_64 -DWIN32 -D_WINDOWS -DARCH_IS_64BIT -D_CRT_SECURE_NO_WARNINGS -I"$SRCW/src" -I"$SRCW/src/bitstream" -I"$SRCW/src/dct" -I"$SRCW/src/image" -I"$SRCW/src/motion" -I"$SRCW/src/prediction" -I"$SRCW/src/quant" -I"$SRCW/src/utils" -I"$SRCW/src/plugins" -o "$obj" "$SRC/src/$f"
++  OBJS+=("$obj")
++done
++for f in "${ASM_SRCS[@]}"; do
++  obj="$BLD/obj/${f//\//_}.obj"
++  d="$(dirname "$f")"
++  nasm -f win64 -DNO_PREFIX -DARCH_IS_X86_64 -DWINDOWS -I"$SRCW/src" -I"$SRCW/src/$d" -o "$obj" "$SRC/src/$f"
++  OBJS+=("$obj")
++done
++arwrap.sh "$PFX/lib/xvidcore.lib" "${OBJS[@]}"
++cp "$SRC/src/xvid.h" "$PFX/include/xvid.h"
++'@
++    $script = $script.Replace("__TOOLS__", $toolsUnix).Replace("__SRC__", (To-Unix $xvidSrc)).Replace("__SRC_WIN__", ($xvidSrc -replace '\\', '/')).Replace("__BLD__", (To-Unix $bld)).Replace("__PREFIX__", (To-Unix $prefix))
++    Invoke-BashBuild "xvid" $script
++}
++
++# Normalize pkg-config files for static MSVC linking.
++$pcOut = Join-Path $prefix "lib\pkgconfig"
++New-Item -ItemType Directory -Force -Path $pcOut | Out-Null
++Copy-Item -LiteralPath (Join-Path $prefix "lib\x265-static.lib") -Destination (Join-Path $prefix "lib\x265.lib") -Force
++
++Write-Text (Join-Path $pcOut "x264.pc") @"
++prefix=$prefixW
++exec_prefix=`${prefix}
++libdir=`${exec_prefix}/lib
++includedir=`${prefix}/include
++
++Name: x264
++Description: H.264 (MPEG4 AVC) encoder library
++Version: 0.165.x
++Libs: -L`${libdir} -lx264
++Cflags: -I`${includedir}
++"@
++
++Write-Text (Join-Path $pcOut "x265.pc") @"
++prefix=$prefixW
++exec_prefix=`${prefix}
++libdir=`${exec_prefix}/lib
++includedir=`${prefix}/include
++
++Name: x265
++Description: H.265/HEVC video encoder
++Version: 4.1
++Libs: -L`${libdir} -lx265
++Cflags: -I`${includedir}
++"@
++
++Write-Text (Join-Path $pcOut "vpx.pc") @"
++prefix=$prefixW
++exec_prefix=`${prefix}
++libdir=`${prefix}/lib
++includedir=`${prefix}/include
++
++Name: vpx
++Description: WebM Project VPx codec implementation
++Version: 1.15.2
++Libs: -L`${libdir} -lvpx
++Cflags: -I`${includedir}
++"@
++
++Write-Text (Join-Path $pcOut "vorbis.pc") @"
++prefix=$prefixW
++exec_prefix=`${prefix}
++libdir=`${prefix}/lib
++includedir=`${prefix}/include
++
++Name: vorbis
++Description: vorbis is the primary Ogg Vorbis library
++Version: 1.3.7
++Requires: ogg
++Libs: -L`${libdir} -lvorbis
++Cflags: -I`${includedir}
++"@
++
++Write-Text (Join-Path $pcOut "vorbisenc.pc") @"
++prefix=$prefixW
++exec_prefix=`${prefix}
++libdir=`${prefix}/lib
++includedir=`${prefix}/include
++
++Name: vorbisenc
++Description: vorbisenc is a library that provides a convenient API for setting up an encoding environment using libvorbis
++Version: 1.3.7
++Requires: vorbis ogg
++Libs: -L`${libdir} -lvorbisenc
++Cflags: -I`${includedir}
++"@
++
++Write-Text (Join-Path $pcOut "lame.pc") @"
++prefix=$prefixW
++exec_prefix=`${prefix}
++libdir=`${prefix}/lib
++includedir=`${prefix}/include
++
++Name: lame
++Description: LAME MP3 encoder library
++Version: 3.100
++Libs: -L`${libdir} -lmp3lame
++Cflags: -I`${includedir}
++"@
++
++# Copy all pkg-config files into the combined build pkgconfig directory.
++Get-ChildItem -LiteralPath $pcOut -Filter "*.pc" | ForEach-Object {
++    Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $PcDir $_.Name) -Force
++}
++
++# Collect upstream license texts for the distribution.
++$licenseCopies = @(
++    @("$x264Src\COPYING", "x264-COPYING"),
++    @("$x265Root\COPYING", "x265-COPYING"),
++    @("$xvidSrc\LICENSE", "xvidcore-LICENSE"),
++    @("$lameSrc\COPYING", "lame-COPYING"),
++    @("$oggSrc\COPYING", "libogg-COPYING"),
++    @("$vorbisSrc\COPYING", "libvorbis-COPYING"),
++    @("$opusSrc\COPYING", "opus-COPYING"),
++    @("$vpxSrc\LICENSE", "libvpx-LICENSE"),
++    @("$aomSrc\LICENSE", "libaom-LICENSE"),
++    @((Join-Path $WorkDir "deps\dav1d\COPYING"), "dav1d-COPYING"),
++    @((Join-Path $WorkDir "deps\zlib-ng\LICENSE.md"), "zlib-ng-LICENSE.md")
++)
++foreach ($pair in $licenseCopies) {
++    if (Test-Path -LiteralPath $pair[0]) {
++        Copy-Item -LiteralPath $pair[0] -Destination (Join-Path $licDir $pair[1]) -Force
++    }
++}
+diff --git a/scripts/build_win64_msvc.ps1 b/scripts/build_win64_msvc.ps1
+index 04ec5a4..5dd754f 100644
+--- a/scripts/build_win64_msvc.ps1
++++ b/scripts/build_win64_msvc.ps1
+@@ -8,19 +8,25 @@ param(
+     [string]$PgoDir = "",
+     [string]$OutDir = "",
+     [string]$WorkDir = "",
+-    [ValidateSet("Core", "VintageLegacy")][string]$CodecProfile = "Core",
++    [ValidateSet("Core", "VintageLegacy", "BakBeat")][string]$CodecProfile = "Core",
+     [switch]$EnableNvidiaCuda
+ )
+
+ $ErrorActionPreference = "Stop"
+
+-# Self-contained LGPL-2.1+ Windows x64 MSVC build script for deckard-ffmpeg
++# Self-contained Windows x64 MSVC build script for deckard-ffmpeg
++# Existing Core profile: strictly LGPL-2.1+ (--disable-gpl).
++# BakBeat profile: GPL-3.0-or-later full codec profile matching the BakBeat
++# toolchain lock (x264, x265, Xvid, LAME, Opus, libvpx, libaom, libvorbis).
+ # Pinned third-party dependencies:
+ #   - dav1d            commit 12da134  (BSD-2-Clause) https://code.videolan.org/videolan/dav1d.git
+ #   - dav2d            commit 3a55fdf  (BSD-2-Clause) https://code.videolan.org/videolan/dav2d.git
+ #   - zlib-ng          tag    2.3.3    (zlib License) https://github.com/zlib-ng/zlib-ng.git
+ #   - nv-codec-headers tag    n12.2.72.0 (MIT License, opt-in via -EnableNvidiaCuda) https://github.com/FFmpeg/nv-codec-headers.git
++#   - BakBeat profile external dependencies are fetched and built by
++#     scripts/build_win64_bakbeat_deps.ps1 using the BakBeat toolchain lock pins.
+
++$isBakBeat = ($CodecProfile -eq "BakBeat")
+ $ffSrc = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+ if (-not $WorkDir) { $WorkDir = Join-Path $ffSrc "build-win64" }
+ if (-not $OutDir)  { $OutDir  = Join-Path $WorkDir "out" }
+@@ -55,7 +61,9 @@ $libTool = Join-Path $msvcHostBin "lib.exe"
+ $gitBash = "C:\Program Files\Git\bin\bash.exe"
+ if (-not (Test-Path $gitBash)) { $gitBash = (Get-Command bash.exe -ErrorAction Stop).Source }
+
+-foreach ($tool in @("git", "nasm", "make", "meson", "python")) {
++$requiredTools = @("git", "nasm", "make", "meson", "python")
++if ($isBakBeat) { $requiredTools += @("cmake", "ninja", "pkg-config", "tar") }
++foreach ($tool in $requiredTools) {
+     if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
+         throw "Required build tool '$tool' not found on PATH."
+     }
+@@ -106,13 +114,16 @@ if (-not (Test-Path (Join-Path $dav1dSrc "meson.build"))) {
+     & git -C $dav1dSrc checkout 12da134
+     if ($LASTEXITCODE -ne 0) { throw "Failed to checkout pinned dav1d 12da134" }
+ }
+-$dav2dSrc = Join-Path $depsDir "dav2d"
+-if (-not (Test-Path (Join-Path $dav2dSrc "meson.build"))) {
+-    & git clone https://code.videolan.org/videolan/dav2d.git $dav2dSrc
+-    if ($LASTEXITCODE -ne 0) { throw "Failed to clone dav2d" }
+-    & git -C $dav2dSrc checkout 3a55fdf
+-    if ($LASTEXITCODE -ne 0) { throw "Failed to checkout pinned dav2d 3a55fdf" }
++if (-not $isBakBeat) {
++    $dav2dSrc = Join-Path $depsDir "dav2d"
++    if (-not (Test-Path (Join-Path $dav2dSrc "meson.build"))) {
++        & git clone https://code.videolan.org/videolan/dav2d.git $dav2dSrc
++        if ($LASTEXITCODE -ne 0) { throw "Failed to clone dav2d" }
++        & git -C $dav2dSrc checkout 3a55fdf
++        if ($LASTEXITCODE -ne 0) { throw "Failed to checkout pinned dav2d 3a55fdf" }
++    }
+ }
++
+ if ($EnableNvidiaCuda) {
+     $nvHdrSrc = Join-Path $depsDir "nv-codec-headers"
+     if (-not (Test-Path (Join-Path $nvHdrSrc "include\ffnvcodec\nvEncodeAPI.h"))) {
+@@ -131,6 +142,10 @@ $jSrc = Join-Path $BuildRoot "s"
+ $jBld = Join-Path $BuildRoot "b"
+ $jOut = Join-Path $BuildRoot "o"
+
++$ffVersionPath = Join-Path $ffSrc "FF_VERSION"
++$ffVersionExisted = Test-Path -LiteralPath $ffVersionPath
++$ffVersionPrev = if ($ffVersionExisted) { Get-Content -LiteralPath $ffVersionPath -Raw } else { $null }
++
+ try {
+     foreach ($pair in @(@($jSrc, $ffSrc), @($jBld, $WorkDir), @($jOut, $OutDir))) {
+         if (Test-Path -LiteralPath $pair[0]) { cmd /c rmdir "`"$($pair[0])`"" | Out-Null }
+@@ -218,29 +233,30 @@ if errorlevel 1 exit /b 1
+         }
+     }
+
+-    # 2a. Static dav2d (commit 3a55fdf + deckard patches, LTO + runtime CPUID SIMD, NO global /arch:AVX2)
+-    $dav2dPatchDir = Join-Path $jSrc "patches\dav2d"
+-    if (Test-Path $dav2dPatchDir) {
+-        $dav2dSrcTree = Join-Path $jBld "deps\dav2d"
+-        foreach ($pf in (Get-ChildItem -LiteralPath $dav2dPatchDir -Filter "*.patch" | Sort-Object Name)) {
+-            cmd /c "git -C `"$dav2dSrcTree`" apply --reverse --check `"$($pf.FullName)`" >nul 2>nul"
+-            if ($LASTEXITCODE -ne 0) {
+-                Write-Host "Applying dav2d patch $($pf.Name)..."
+-                cmd /c "git -C `"$dav2dSrcTree`" apply `"$($pf.FullName)`""
+-                if ($LASTEXITCODE -ne 0) { throw "Failed to apply dav2d patch $($pf.Name)" }
++    if (-not $isBakBeat) {
++        # 2a. Static dav2d (commit 3a55fdf + deckard patches, LTO + runtime CPUID SIMD, NO global /arch:AVX2)
++        $dav2dPatchDir = Join-Path $jSrc "patches\dav2d"
++        if (Test-Path $dav2dPatchDir) {
++            $dav2dSrcTree = Join-Path $jBld "deps\dav2d"
++            foreach ($pf in (Get-ChildItem -LiteralPath $dav2dPatchDir -Filter "*.patch" | Sort-Object Name)) {
++                cmd /c "git -C `"$dav2dSrcTree`" apply --reverse --check `"$($pf.FullName)`" >nul 2>nul"
++                if ($LASTEXITCODE -ne 0) {
++                    Write-Host "Applying dav2d patch $($pf.Name)..."
++                    cmd /c "git -C `"$dav2dSrcTree`" apply `"$($pf.FullName)`""
++                    if ($LASTEXITCODE -ne 0) { throw "Failed to apply dav2d patch $($pf.Name)" }
++                }
+             }
+         }
+-    }
+-    $dav2dPrefix = Join-Path $jBld "prefix-dav2d"
+-    $dav2dLib    = Join-Path $dav2dPrefix "lib\dav2d.lib"
+-    $dav2dPc     = Join-Path $dav2dPrefix "lib\pkgconfig\dav2d.pc"
+-    if (-not (Test-Path $dav2dLib) -or -not (Test-Path $dav2dPc)) {
+-        $dav2dObj = Join-Path $jBld "obj-dav2d"
+-        if (Test-Path $dav2dObj) { Remove-Item -LiteralPath $dav2dObj -Recurse -Force }
+-        $dav2dPrefixW = $dav2dPrefix -replace '\\', '/'
+-        $dav2dBat = Join-Path $jBld "build_dav2d.cmd"
+-        $ninjaDir = Split-Path -Parent $vsNinja
+-        Set-Content -LiteralPath $dav2dBat -Encoding ASCII -Value @"
++        $dav2dPrefix = Join-Path $jBld "prefix-dav2d"
++        $dav2dLib    = Join-Path $dav2dPrefix "lib\dav2d.lib"
++        $dav2dPc     = Join-Path $dav2dPrefix "lib\pkgconfig\dav2d.pc"
++        if (-not (Test-Path $dav2dLib) -or -not (Test-Path $dav2dPc)) {
++            $dav2dObj = Join-Path $jBld "obj-dav2d"
++            if (Test-Path $dav2dObj) { Remove-Item -LiteralPath $dav2dObj -Recurse -Force }
++            $dav2dPrefixW = $dav2dPrefix -replace '\\', '/'
++            $dav2dBat = Join-Path $jBld "build_dav2d.cmd"
++            $ninjaDir = Split-Path -Parent $vsNinja
++            Set-Content -LiteralPath $dav2dBat -Encoding ASCII -Value @"
+ @echo off
+ call "$vcvars" >nul
+ if errorlevel 1 exit /b 1
+@@ -253,11 +269,12 @@ if errorlevel 1 exit /b 1
+ meson install -C "$dav2dObj"
+ if errorlevel 1 exit /b 1
+ "@
+-        cmd /c "`"$dav2dBat`""
+-        if ($LASTEXITCODE -ne 0) { throw "dav2d build failed" }
+-        $dav2dA = Join-Path $dav2dPrefix "lib\libdav2d.a"
+-        if ((Test-Path $dav2dA) -and -not (Test-Path $dav2dLib)) {
+-            Copy-Item -LiteralPath $dav2dA -Destination $dav2dLib -Force
++            cmd /c "`"$dav2dBat`""
++            if ($LASTEXITCODE -ne 0) { throw "dav2d build failed" }
++            $dav2dA = Join-Path $dav2dPrefix "lib\libdav2d.a"
++            if ((Test-Path $dav2dA) -and -not (Test-Path $dav2dLib)) {
++                Copy-Item -LiteralPath $dav2dA -Destination $dav2dLib -Force
++            }
+         }
+     }
+
+@@ -265,7 +282,12 @@ if errorlevel 1 exit /b 1
+     $pcDir = Join-Path $jBld "pkgconfig"
+     New-Item -ItemType Directory -Force -Path $pcDir | Out-Null
+     Copy-Item -LiteralPath $dav1dPc -Destination (Join-Path $pcDir "dav1d.pc") -Force
+-    Copy-Item -LiteralPath $dav2dPc -Destination (Join-Path $pcDir "dav2d.pc") -Force
++    if (-not $isBakBeat) { Copy-Item -LiteralPath $dav2dPc -Destination (Join-Path $pcDir "dav2d.pc") -Force }
++    if ($isBakBeat) {
++        $depsScript = Join-Path $jSrc "scripts\build_win64_bakbeat_deps.ps1"
++        & $depsScript -WorkDir $jBld -Vcvars $vcvars -VsCmake $vsCmake -VsNinja $vsNinja -GitBash $gitBash -MsvcHostBin $msvcHostBin -ClPathMap $clPathMap -PcDir $pcDir -Jobs $Jobs
++        if ($LASTEXITCODE -ne 0) { throw "BakBeat dependency build failed" }
++    }
+     if ($EnableNvidiaCuda) {
+         $nvPrefix  = Join-Path $jBld "prefix-ffnvcodec"
+         $nvIncDst  = Join-Path $nvPrefix "include\ffnvcodec"
+@@ -293,11 +315,18 @@ Cflags: -I`${includedir}
+     $wOut     = $jOut -replace '\\', '/'
+     $wZlibInc = (Join-Path $zlibPrefix "include") -replace '\\', '/'
+     $wZlibLib = (Join-Path $zlibPrefix "lib") -replace '\\', '/'
++    $wBakBeatInc = (Join-Path $jBld "deps\prefix-bakbeat\include") -replace '\\', '/'
++    $wBakBeatLib = (Join-Path $jBld "deps\prefix-bakbeat\lib") -replace '\\', '/'
+     $wPcDir   = $pcDir -replace '\\', '/'
+
+     $extraCFlags   = "-I$wZlibInc -MD -O2 -Ob2 -Gy -Gw -Oi"
+     $extraCxxFlags = "-I$wZlibInc -MD -O2 -Ob2 -Gy -Gw -Oi"
+     $extraLdFlags  = "-LIBPATH:$wZlibLib -OPT:REF -OPT:ICF -Brepro -PDBALTPATH:none"
++    if ($isBakBeat) {
++        $extraCFlags   = "-I$wBakBeatInc $extraCFlags"
++        $extraCxxFlags = "-I$wBakBeatInc $extraCxxFlags"
++        $extraLdFlags  = "-LIBPATH:$wBakBeatLib $extraLdFlags"
++    }
+     $makeLdsoArg   = ""
+
+     if ($PgoMode -ne "Release") {
+@@ -329,6 +358,42 @@ Cflags: -I`${includedir}
+     $muxers   = "mp4,mov,ipod,matroska,webm,avi,ogg,opus,adts,gif,flac,image2,rawvideo,wav,null,ivf"
+     $parsers  = "h264,hevc,vvc,vp8,vp9,av1,prores_raw,apv,mpeg4video,mpegvideo,vc1,aac,aac_latm,mpegaudio,opus,vorbis,flac,ac3,dca,mjpeg,png,webp,bmp,gif,jpeg2000"
+     $filters  = "scale,fps,trim,setpts,split,palettegen,paletteuse,format,aformat,anull,null,buffer,buffersink,abuffer,abuffersink,crop,aresample"
++    $bsfs     = "h264_mp4toannexb,hevc_mp4toannexb,aac_adtstoasc,av1_frame_split,av1_frame_merge,extract_extradata"
++
++    if ($isBakBeat) {
++        # BakBeat full GPL profile: required encoders/decoders plus containers,
++        # parsers, bitstream filters and filters used by BBT.
++        $decoders = $decoders.Replace(",libdav2d", "")
++        $decoders += ",adpcm_ima_amv,amv,dst"
++        $encoders += ",aac,pcm_s16le,pcm_s24le,pcm_f32le,libmp3lame,flac,libopus,wmav2,alac,pcm_s16be,pcm_s32le,adpcm_ima_amv,amv,libx264,libx265,mpeg4,mpeg2video,libxvid,mjpeg,libvpx_vp8,libvpx_vp9,vorbis,libaom_av1,libvorbis"
++        $demuxers += ",asf,ivf,mpegvideo,dsf,iff"
++        $muxers   += ",avi,mpegts,mpeg1system,mpeg2video,ogg,mp3,flac,asf,aiff,amv,ivf,adts,ipod,image2"
++        $filters  += ",setparams,atrim,asetpts"
++        $bsfs     += ",filter_units,vp9_superframe,av1_metadata,h264_metadata,hevc_metadata"
++    }
++
++    $profileCfgArgs = @("--enable-libdav2d")
++    if ($isBakBeat) {
++        $profileCfgArgs = @(
++            "--enable-gpl",
++            "--enable-demuxer=ffmetadata",
++            "--enable-version3",
++            "--enable-libx264",
++            "--enable-libx265",
++            "--enable-libxvid",
++            "--enable-libmp3lame",
++            "--enable-libopus",
++            "--enable-libvpx",
++            "--enable-libaom",
++            "--enable-libvorbis"
++        )
++        if (-not $env:BBT_FFMPEG_AUDIO_CONFIGURE) {
++            throw "Set BBT_FFMPEG_AUDIO_CONFIGURE using BBT scripts/toolchain/audio_configure.py"
++        }
++        $profileCfgArgs += $env:BBT_FFMPEG_AUDIO_CONFIGURE -split ' '
++    }
++    $bakBeatVersion = "9.1-deckard-p10"
++    $extraVersion = if ($isBakBeat) { $bakBeatVersion.Substring(4) } else { "deckard" }
+
+     if ($CodecProfile -eq "VintageLegacy") {
+         # Optional strictly LGPL-2.1+ Vintage Legacy Codecs superset (ABI-identical avcodec-63 + avformat-63)
+@@ -372,7 +437,7 @@ Cflags: -I`${includedir}
+         "--arch=x86_64",
+         "--target-os=win64",
+         "--prefix=$wOut",
+-        "--extra-version=deckard",
++        "--extra-version=$extraVersion",
+         "--enable-shared",
+         "--disable-static",
+         "--disable-debug",
+@@ -394,7 +459,6 @@ Cflags: -I`${includedir}
+         "--enable-avfilter",
+         "--enable-zlib",
+         "--enable-libdav1d",
+-        "--enable-libdav2d",
+         "--enable-d3d11va",
+         "--enable-d3d12va",
+         "--enable-dxva2",
+@@ -407,9 +471,9 @@ Cflags: -I`${includedir}
+         "--enable-demuxer=$demuxers",
+         "--enable-muxer=$muxers",
+         "--enable-parser=$parsers",
+-        "--enable-bsf=h264_mp4toannexb,hevc_mp4toannexb,aac_adtstoasc,av1_frame_split,av1_frame_merge,extract_extradata",
++        "--enable-bsf=$bsfs",
+         "--enable-filter=$filters"
+-    ) + $nvCfgArgs + @(
++    ) + $profileCfgArgs + $nvCfgArgs + @(
+         "--extra-cflags=`"$extraCFlags`"",
+         "--extra-cxxflags=`"$extraCxxFlags`"",
+         "--extra-ldflags=`"$extraLdFlags`""
+@@ -438,12 +502,14 @@ Cflags: -I`${includedir}
+     $nvVerifySh = if ($nvccVerify) {
+         "echo `"NVCC=$($nvccVerify)`"; `"$nvccVerify`" -print-targets 2>&1 | grep -qw nvptx64 || { echo `"ERROR: $nvccVerify lacks nvptx64`"; exit 1; }"
+     } else { ":" }
++    $pkgConfigEnv = if ($isBakBeat) { "export PKG_CONFIG_DONT_DEFINE_PREFIX=1" } else { "" }
+     $shPath = Join-Path $jBld "run_build.sh"
+     $shText = @"
+ #!/usr/bin/env bash
+ set -euo pipefail
+ export PATH="${uMsvcHost}:${nvPathPrefix}`$PATH"
+ export PKG_CONFIG_PATH="$wPcDir"
++$pkgConfigEnv
+ $nvVerifySh
+ mkdir -p "$uObj"
+ cd "$uObj"
+@@ -463,26 +529,89 @@ make -j$Jobs install-headers V=1 CCDEP= CXXDEP= ASDEP= HOSTCCDEP=
+     [IO.File]::WriteAllText($shPath, ($shText -replace "`r`n", "`n"), (New-Object System.Text.UTF8Encoding($false)))
+     $uSh = To-Unix $shPath
+
++    if ($isBakBeat) {
++        [IO.File]::WriteAllText($ffVersionPath, "9.1`n", (New-Object System.Text.UTF8Encoding($false)))
++    }
++
+     cmd /c "`"$vcvars`" >nul && set `"CL=$clPathMap`" && `"$gitBash`" -lc `"$uSh`""
+     if ($LASTEXITCODE -ne 0) { throw "deckard-ffmpeg build failed" }
+     Set-Content -LiteralPath $pgoModePath -Encoding ASCII -Value $pgoKeyHash -NoNewline
+
+-    Copy-Item (Join-Path $ffSrc "COPYING.LGPLv2.1") -Destination (Join-Path $OutDir "COPYING.LGPLv2.1") -Force
+-    Copy-Item (Join-Path $ffSrc "COPYING.LGPLv2.1") -Destination (Join-Path $OutDir "LICENSE.txt") -Force
+-    $licDeckard = Join-Path $ffSrc "LICENSE.DECKARD"
+-    if (Test-Path $licDeckard) { Copy-Item $licDeckard -Destination (Join-Path $OutDir "LICENSE.DECKARD") -Force }
+-    $gitHead = (cmd /c "git -C `"$ffSrc`" rev-parse --short HEAD 2>nul")
+-    if (-not $gitHead) { $gitHead = "unknown" }
+-    $buildInfo = @(
+-        "deckard-ffmpeg=$($gitHead.Trim())",
+-        "dav1d=12da134",
+-        "dav2d=3a55fdf",
+-        "zlib-ng=2.3.3",
+-        "profile=$CodecProfile",
+-        "mode=$PgoMode",
+-        "license=LGPL-2.1+"
+-    ) -join "`n"
+-    [IO.File]::WriteAllText((Join-Path $OutDir "BUILD_INFO.txt"), ($buildInfo + "`n"), (New-Object System.Text.UTF8Encoding($false)))
++    if ($isBakBeat) {
++        Copy-Item (Join-Path $ffSrc "COPYING.GPLv3") -Destination (Join-Path $OutDir "COPYING.GPLv3") -Force
++        Copy-Item (Join-Path $ffSrc "COPYING.GPLv2") -Destination (Join-Path $OutDir "COPYING.GPLv2") -Force
++        Copy-Item (Join-Path $ffSrc "COPYING.LGPLv2.1") -Destination (Join-Path $OutDir "COPYING.LGPLv2.1") -Force
++        Copy-Item (Join-Path $ffSrc "COPYING.LGPLv3") -Destination (Join-Path $OutDir "COPYING.LGPLv3") -Force
++        Copy-Item (Join-Path $ffSrc "COPYING.GPLv3") -Destination (Join-Path $OutDir "LICENSE.txt") -Force
++        $licSrc = Join-Path $jBld "deps\licenses-bakbeat"
++        $licDst = Join-Path $OutDir "licenses"
++        New-Item -ItemType Directory -Force -Path $licDst | Out-Null
++        Copy-Item (Join-Path $ffSrc "LICENSE.DECKARD") -Destination $licDst -Force
++        if (Test-Path -LiteralPath $licSrc) {
++            Copy-Item -Path (Join-Path $licSrc "*") -Destination $licDst -Force
++        }
++        $gitHead = & git -C $ffSrc rev-parse --short=10 HEAD
++        if ($LASTEXITCODE -ne 0 -or -not $gitHead) { throw "Could not record the Deckard source revision" }
++        $thirdParty = @(
++            "BakBeat Deckard FFmpeg distribution - third-party licenses and attribution",
++            "",
++            "FFmpeg / deckard-ffmpeg: GPL-3.0-or-later",
++            "  Built with --enable-gpl --enable-version3; Deckard modifications are",
++            "  LGPL-2.1-or-later and combined under GPL-3.0-or-later.",
++            "  Source: https://github.com/timsoret/deckard-ffmpeg (revision $($gitHead.Trim()), $bakBeatVersion)",
++            "",
++            "x264 (b35605ac): GPL-2.0-or-later",
++            "x265 4.1 (1d117bed): GPL-2.0-or-later (commercial license available from MulticoreWare)",
++            "Xvid 1.3.7: GPL-2.0-or-later",
++            "LAME (59a722d): LGPL-2.0-or-later",
++            "Opus 1.5.2 (ddbe483): BSD-3-Clause",
++            "libvpx 1.15.2: BSD-3-Clause",
++            "libaom 3.12.1 (10aece4): BSD-2-Clause",
++            "libogg 1.3.6 (be05b13): BSD-3-Clause",
++            "libvorbis 1.3.7 (0657aee): BSD-3-Clause",
++            "dav1d 12da134: BSD-2-Clause",
++            "zlib-ng 2.3.3: Zlib",
++            "",
++            "Full upstream license texts are included in the licenses/ directory."
++        ) -join "`n"
++        [IO.File]::WriteAllText((Join-Path $OutDir "THIRD-PARTY-LICENSES"), ($thirdParty + "`n"), (New-Object System.Text.UTF8Encoding($false)))
++        $buildInfo = @(
++            "deckard-ffmpeg=$($gitHead.Trim())",
++            "version=$bakBeatVersion",
++            "dav1d=12da134",
++            "zlib-ng=2.3.3",
++            "x264=b35605ac",
++            "x265=4.1-1d117bed",
++            "xvidcore=1.3.7",
++            "lame=59a722d",
++            "opus=1.5.2-ddbe483",
++            "libvorbis=1.3.7-0657aee",
++            "libogg=1.3.6-be05b13",
++            "libvpx=1.15.2",
++            "libaom=3.12.1-10aece4",
++            "profile=$CodecProfile",
++            "mode=$PgoMode",
++            "license=GPL-3.0-or-later"
++        ) -join "`n"
++        [IO.File]::WriteAllText((Join-Path $OutDir "BUILD_INFO.txt"), ($buildInfo + "`n"), (New-Object System.Text.UTF8Encoding($false)))
++    } else {
++        Copy-Item (Join-Path $ffSrc "COPYING.LGPLv2.1") -Destination (Join-Path $OutDir "COPYING.LGPLv2.1") -Force
++        Copy-Item (Join-Path $ffSrc "COPYING.LGPLv2.1") -Destination (Join-Path $OutDir "LICENSE.txt") -Force
++        $licDeckard = Join-Path $ffSrc "LICENSE.DECKARD"
++        if (Test-Path $licDeckard) { Copy-Item $licDeckard -Destination (Join-Path $OutDir "LICENSE.DECKARD") -Force }
++        $gitHead = (cmd /c "git -C `"$ffSrc`" rev-parse --short HEAD 2>nul")
++        if (-not $gitHead) { $gitHead = "unknown" }
++        $buildInfo = @(
++            "deckard-ffmpeg=$($gitHead.Trim())",
++            "dav1d=12da134",
++            "dav2d=3a55fdf",
++            "zlib-ng=2.3.3",
++            "profile=$CodecProfile",
++            "mode=$PgoMode",
++            "license=LGPL-2.1+"
++        ) -join "`n"
++        [IO.File]::WriteAllText((Join-Path $OutDir "BUILD_INFO.txt"), ($buildInfo + "`n"), (New-Object System.Text.UTF8Encoding($false)))
++    }
+
+     # Generate MSVC import libs cleanly into out/imports
+     $binDir = Join-Path $OutDir "bin"
+@@ -531,12 +660,26 @@ make -j$Jobs install-headers V=1 CCDEP= CXXDEP= ASDEP= HOSTCCDEP=
+     try {
+         $ErrorActionPreference = "Continue"
+         $verOut = & (Join-Path $binDir "ffprobe.exe") -version 2>&1 | Out-String
+-        if ($LASTEXITCODE -ne 0 -or $verOut -match '--enable-gpl|--enable-nonfree') { throw "LGPL/nonfree verification failed." }
+-        $decOut = & (Join-Path $binDir "ffmpeg.exe") -v error -decoders 2>&1 | Out-String
+-        if ($decOut -notmatch '\blibdav2d\b') { throw "Missing expected AV2 decoder: libdav2d" }
+-        if ($CodecProfile -eq "VintageLegacy") {
+-            foreach ($req in @("vvc", "dvvideo", "mpeg1video", "qtrle", "hap", "dxv", "magicyuv", "bink", "smacker", "theora", "rv40", "indeo5", "cinepak", "wavpack", "ape", "tta", "dsd_lsbf", "amrwb", "speex", "dvbsub", "cc_dec")) {
+-                if ($decOut -notmatch "\b$req\b") { throw "Missing expected VintageLegacy decoder: $req" }
++        if ($isBakBeat) {
++            if ($LASTEXITCODE -ne 0 -or $verOut -match '--enable-nonfree' -or $verOut -notmatch '--enable-gpl') { throw "GPL/nonfree verification failed." }
++            $licOut = & (Join-Path $binDir "ffmpeg.exe") -hide_banner -L 2>&1 | Out-String
++            if ($licOut -notmatch 'GNU General Public License' -or $licOut -notmatch 'version 3') { throw "Expected GPL-3.0-or-later license output." }
++            $encOut = & (Join-Path $binDir "ffmpeg.exe") -hide_banner -encoders 2>&1 | Out-String
++            $decOut = & (Join-Path $binDir "ffmpeg.exe") -hide_banner -decoders 2>&1 | Out-String
++            foreach ($req in @("aac","pcm_s16le","pcm_s24le","pcm_f32le","libmp3lame","flac","libopus","wmav2","alac","pcm_s16be","pcm_s32le","adpcm_ima_amv","libx264","libx265","mpeg4","mpeg2video","libxvid","mjpeg","libvpx","libvpx-vp9","vorbis","libaom-av1","libvorbis")) {
++                if ($encOut -notmatch ("(?m)^\s*[A-Z.]+\s+" + [regex]::Escape($req) + "\s")) { throw "Missing required BakBeat encoder: $req" }
++            }
++            foreach ($req in @("h264","hevc","mpeg4","mpeg2video","aac","mp3","flac","alac","vorbis","opus","wmav2","pcm_s16le","pcm_s24le","pcm_s32le","dsd_lsbf_planar","dsd_msbf_planar","dsd_msbf","dst")) {
++                if ($decOut -notmatch ("(?m)^\s*[A-Z.]+\s+" + [regex]::Escape($req) + "\s")) { throw "Missing required BakBeat decoder: $req" }
++            }
++        } else {
++            if ($LASTEXITCODE -ne 0 -or $verOut -match '--enable-gpl|--enable-nonfree') { throw "LGPL/nonfree verification failed." }
++            $decOut = & (Join-Path $binDir "ffmpeg.exe") -v error -decoders 2>&1 | Out-String
++            if ($decOut -notmatch '\blibdav2d\b') { throw "Missing expected AV2 decoder: libdav2d" }
++            if ($CodecProfile -eq "VintageLegacy") {
++                foreach ($req in @("vvc", "dvvideo", "mpeg1video", "qtrle", "hap", "dxv", "magicyuv", "bink", "smacker", "theora", "rv40", "indeo5", "cinepak", "wavpack", "ape", "tta", "dsd_lsbf", "amrwb", "speex", "dvbsub", "cc_dec")) {
++                    if ($decOut -notmatch "\b$req\b") { throw "Missing expected VintageLegacy decoder: $req" }
++                }
+             }
+         }
+         if ($EnableNvidiaCuda) {
+@@ -553,8 +696,19 @@ make -j$Jobs install-headers V=1 CCDEP= CXXDEP= ASDEP= HOSTCCDEP=
+         $ErrorActionPreference = $prevEap
+         $env:PATH = $prevPath
+     }
+-    Write-Host "Build & verification passed (LGPL-2.1+, /Brepro, zero path leaks) at $binDir"
++    if ($isBakBeat) {
++        Write-Host "Build & verification passed (GPL-3.0-or-later, /Brepro, zero path leaks) at $binDir"
++    } else {
++        Write-Host "Build & verification passed (LGPL-2.1+, /Brepro, zero path leaks) at $binDir"
++    }
+ } finally {
++    if ($isBakBeat) {
++        if ($ffVersionExisted) {
++            [IO.File]::WriteAllText($ffVersionPath, $ffVersionPrev, (New-Object System.Text.UTF8Encoding($false)))
++        } elseif (Test-Path -LiteralPath $ffVersionPath) {
++            Remove-Item -LiteralPath $ffVersionPath -Force
++        }
++    }
+     foreach ($j in @($jSrc, $jBld, $jOut)) {
+         if (Test-Path -LiteralPath $j) { cmd /c rmdir "`"$j`"" | Out-Null }
+     }

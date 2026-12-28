@@ -11,9 +11,9 @@ index c0a1ce1..7745ef0 100755
 -FFMPEG_TARBALL="ffmpeg-${FFMPEG_VERSION}.tar.xz"
 -FFMPEG_URL="https://ffmpeg.org/releases/${FFMPEG_TARBALL}"
 +# FFmpeg source: deckard-ffmpeg, pinned in BBT's toolchain.lock.json
-+FFMPEG_VERSION="9.1-deckard-p9.2"
++FFMPEG_VERSION="9.1-deckard-p10"
 +FFMPEG_REPO="https://github.com/timsoret/deckard-ffmpeg.git"
-+FFMPEG_COMMIT="1bf97861edf752a3b5a7b9332e4c0ae1f1bccd93"
++FFMPEG_COMMIT="0b1db714fc2f9ac0d2ee1a1db7097adb68eaa91b"
  FFMPEG_SRC="$SRC/ffmpeg-${FFMPEG_VERSION}"
  
  CONFIG_LOG="$LOGS/ffmpeg-configure.log"

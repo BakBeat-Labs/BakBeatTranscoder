@@ -115,7 +115,7 @@ the bundled experimental encoders.
 
 ## Verification
 
-The Windows x86-64 build uses the pinned Deckard 9.1-p9.2 MSVC FFmpeg and
+The Windows x86-64 build uses the shared Deckard pin with BBT's MSVC profile for FFmpeg and
 ffprobe, atracdenc at `cb170709`, and AtracDEnc-AAL 0.5.0.
 `tests/audio_processing.rs` uses generated local fixtures and exercises
 ATRAC1, ATRAC3 and ATRAC3plus encode/decode, OMA remux, AAL sample equality,

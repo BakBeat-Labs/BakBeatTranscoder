@@ -341,12 +341,11 @@ def main() -> int:
         source_offer.extend(
             [
                 "",
-                "For this platform FFmpeg is built from the Deckard fork recorded in",
-                "the platform ffmpeg_override section of toolchain/toolchain.lock.json:",
+                "For this platform FFmpeg uses the shared Deckard source and Windows",
+                "patches recorded in toolchain/toolchain.lock.json:",
                 f"  {ffmpeg['source']} ({ffmpeg.get('ref', '')}) at {ffmpeg.get('revision', '')}",
-                f"  upstream: {ffmpeg.get('upstream_source', '')} at {ffmpeg.get('upstream_revision', '')}",
-                "The corresponding source archive contains that fork revision, including",
-                "its build scripts (" + ", ".join(ffmpeg.get("build_scripts", [])) + ").",
+                "The corresponding source archive includes the patch that supplies the",
+                "BakBeat build profile (" + ", ".join(ffmpeg.get("build_scripts", [])) + ").",
                 "The Windows build uses the MSVC shared-library layout; the FFmpeg DLLs",
                 "and the required MSVC runtime DLLs are bundled beside the executables.",
             ]

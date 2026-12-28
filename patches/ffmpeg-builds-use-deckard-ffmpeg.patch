@@ -6,8 +6,8 @@ index d2bb853..7f8af79 100755
  
      git clone --filter=blob:none --branch='$GIT_BRANCH' '$FFMPEG_REPO' ffmpeg
      cd ffmpeg
-+    test "\$(git rev-parse HEAD)" = '1bf97861edf752a3b5a7b9332e4c0ae1f1bccd93'
-+    echo '9.1-deckard-p9.2' > FF_VERSION
++    test "\$(git rev-parse HEAD)" = '0b1db714fc2f9ac0d2ee1a1db7097adb68eaa91b'
++    echo '9.1-deckard-p10' > FF_VERSION
  
      ./configure --prefix=/ffbuild/prefix --pkg-config-flags="--static" \$FFBUILD_TARGET_FLAGS \$FF_CONFIGURE \
          --extra-cflags="\$FF_CFLAGS" --extra-cxxflags="\$FF_CXXFLAGS" --extra-libs="\$FF_LIBS" \

@@ -469,7 +469,7 @@ reuse_local_deckard_ffmpeg() {
   fi
   local version revision
   version="$(lock ffmpeg.version)"
-  revision="$(lock platforms.windows-x86_64.ffmpeg_override.revision)"
+  revision="$(lock ffmpeg.revision)"
   if ! grep -Fqx "version=$version" "$src/BUILD_INFO.txt" \
      || ! grep -Fqx "license=GPL-3.0-or-later" "$src/BUILD_INFO.txt" \
      || ! grep -Fqx "profile=BakBeat" "$src/BUILD_INFO.txt" \

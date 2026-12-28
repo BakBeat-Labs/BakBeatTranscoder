@@ -77,11 +77,14 @@ scripts/build.sh --no-validate        # dev only: skip strict validation
   `BBT_DECKARD_FFMPEG_OUT`). The Windows build uses the Deckard shared-library
   layout and bundles the FFmpeg DLLs plus the required MSVC runtime DLLs
   (`vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll`). The Windows
-  platform override and dependency pins are recorded in
-  `toolchain/toolchain.lock.json`. Apply all patches listed under
-  `platforms.windows-x86_64.patches` to the pinned Deckard checkout. From the
-  BBT root, run `$env:BBT_FFMPEG_AUDIO_CONFIGURE = python scripts/toolchain/audio_configure.py`
-  in PowerShell before invoking the Deckard MSVC build with `-CodecProfile BakBeat`.
+  platform override describes the build profile, compiler, and DLL layout.
+  Windows uses the same Deckard source revision as macOS and Linux. Apply the
+  patches in `platforms.windows-x86_64.patches` from the toolchain lock, in order,
+  to that revision. From the BBT root in PowerShell, set
+  `$env:BBT_FFMPEG_AUDIO_CONFIGURE = python scripts/toolchain/audio_configure.py`.
+  Run the patched Deckard `scripts/build_win64_msvc.ps1 -CodecProfile BakBeat`
+  on the Windows build host. Then run BBT's `scripts/build.sh` in Git Bash
+  with `BBT_DECKARD_FFMPEG_OUT` set to that build's output directory if needed.
 - The macOS recipe injects the same [audio profile](audio-profile.json) into
   the pinned static suite and enables its existing libvorbis dependency.
   Both OMA demuxers reject protected input. The release gate validates

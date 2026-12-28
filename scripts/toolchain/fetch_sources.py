@@ -254,11 +254,10 @@ def main() -> int:
             instructions.extend(
                 [
                     "",
-                    "FFmpeg for this platform is built from the Deckard fork recorded in",
-                    "SOURCE-MANIFEST.json:",
+                    "FFmpeg for this platform uses the shared Deckard source and the",
+                    "Windows patches recorded in SOURCE-MANIFEST.json:",
                     f"  {ffmpeg['source']} ({ffmpeg.get('ref', '')}) at {ffmpeg.get('revision', '')}",
-                    f"  upstream: {ffmpeg.get('upstream_source', '')} at {ffmpeg.get('upstream_revision', '')}",
-                    "The fork source tree includes the build scripts:",
+                    "Apply the recorded patches before running the build scripts:",
                     "  " + ", ".join(ffmpeg.get("build_scripts", [])),
                     "The Windows build uses the MSVC shared-library layout; the FFmpeg DLLs",
                     "and required MSVC runtime DLLs are bundled beside the executables.",
