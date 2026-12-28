@@ -15,7 +15,7 @@ import tempfile
 import time
 
 import numpy as np
-from scipy.io.wavfile import write
+from scipy.io.wavfile import read, write
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "docs/experiments/native-dsd"))
 from measure import FORMATS, db, emit, iff_chunk, inspect, run, spectrum, tag
@@ -23,6 +23,7 @@ from real import compare_window, header, sha
 
 RATES = (64, 128, 256)
 PCM_RATE = 352800
+UNITY_DB = 20 * np.log10(2.0)
 MARKERS = (602, 810, 1010, 60, 1302, 1602)
 RESPONSE = (32, 1000, 10000, 18000, 20000, 25000, 30000, 40000)
 
@@ -105,6 +106,8 @@ def matrix(args):
     for ceiling in (128, 512):
         result = convert(args, args.fixtures / "src128.dsf", dst, ceiling)
         assert result["status"] == "passthrough" and not dst.exists()
+    assert convert(args, src, dst, 64, "--gain-db", 6.1, required=False)["exit"]
+    assert not dst.exists()
     before = sha(src)
     alias = args.out / "existing-hardlink.dsf"
     os.link(src, alias)
@@ -241,20 +244,20 @@ def tune(args):
         cases.append((pcm_rate, cutoff, taps, 5, 0, False, "crfb", "linear"))
         emit(mode="filter", pcm_rate=pcm_rate, cutoff_hz=cutoff, taps=taps,
              response_db=filter_response(args, source, pcm_rate, cutoff, taps))
-    for order, gain, dither in itertools.product((5, 6, 7, 8), (0, 3, 6.0206), (False, True)):
+    for order, gain, dither in itertools.product((5, 6, 7, 8), (0, 3, UNITY_DB), (False, True)):
         cases.append((176400, 28000, 192, order, gain, dither, "crfb", "linear"))
     for interp in ("minimum", "apodizing", "long"):
         cases.append((88200, 28000, 128, 5, 0, False, "crfb", interp))
     cases.extend((pcm, 28000, taps, order, gain, dither, "crfb", "linear")
                  for (pcm, taps), (order, gain, dither) in itertools.product(
                      ((88200, 128), (88200, 192), (176400, 128)),
-                     ((6, 6.0206, True), (7, 3, False))))
+                     ((6, UNITY_DB, True), (7, 3, False))))
     cases.extend((176400, 28000, 192, 7, gain, dither, "crfb-dsd64-h144", "linear")
-                 for gain, dither in itertools.product((0, 3, 6.0206), (False, True)))
+                 for gain, dither in itertools.product((0, 3, UNITY_DB), (False, True)))
     for index, (pcm, cutoff, taps, order, gain, dither, mod, interp) in enumerate(dict.fromkeys(cases)):
         dst = args.out / f"sweep-{index:02d}.dsf"
         options = ["--pcm-rate", pcm, "--cutoff-hz", cutoff, "--filter-size", taps, "--order", order,
-                   "--gain-db", gain, "--modulator", mod, "--interpolator", interp, "--allow-limiting"]
+                   "--gain-db", gain, "--modulator", mod, "--interpolator", interp]
         if dither:
             options.append("--dither")
         result = convert(args, source, dst, 64, *options, required=False)
@@ -267,19 +270,6 @@ def tune(args):
         response = {f: round(level - relative["1000"], 3) for f, level in relative.items()}
         emit(mode="sweep", index=index, response_relative_to_1k_db=response,
              **result, **measurements)
-
-    overdrive(args, source)
-
-
-def overdrive(args, source):
-    for bound in ((), ("--soft-bound",)):
-        output = args.out / ("overdrive-soft.dsf" if bound else "overdrive-clip.dsf")
-        result = convert(args, source, output, 64, "--gain-db", 12, *bound, required=False)
-        assert result["exit"] and not output.exists()
-        admitted = convert(args, source, output, 64, "--gain-db", 12, "--allow-limiting", *bound)
-        emit(mode="overdrive", bound="soft" if bound else "clip",
-             **admitted, **spectral_metrics(inspect(output)))
-
 
 def timed_tree(command):
     """Sample the process and decoder RSS; stdout and stderr are seekable logs."""
@@ -356,12 +346,13 @@ def selected(args):
     for target in RATES:
         dest = args.out / f"signals-DSD512-to-DSD{target}.dsf"
         result = convert(args, args.signal_source, dest, target)
+        assert result["recording_gain_db"] <= 0
+        assert all(not any(c.values()) for c in result["counters"])
         info = inspect(dest)
         emit(mode="selected", **result, **spectral_metrics(info),
              transient=transient_metrics(info),
              filter_response_db=filter_response(args, args.signal_source, result["pcm_rate"],
                                                 result["cutoff_hz"], result["filter_size"]))
-    overdrive(args, args.signal_source)
 
 
 def higher(args):
@@ -378,9 +369,46 @@ def higher(args):
                 emit(mode="higher", **result, **spectral_metrics(inspect(dest)))
 
 
+def unity_probe(args):
+    """Screen raised bounds using the upstream research CLI, never the prototype."""
+    fixture = args.out / "signals.wav"
+    quality_wav(fixture)
+    fs, wave = read(fixture)
+    hot = args.out / "signals-peak061.wav"
+    write(hot, fs // 2, wave[::2] * (0.61 / 0.99))
+    sources = [hot]
+    if args.signal_source:
+        music = args.out / "music-intermediate.wav"
+        run([args.ffmpeg, "-v", "error", "-xerror", "-i", args.signal_source, "-map", "0:a:0",
+             "-af", "aresample=176400:osf=dbl:tsf=dblp:filter_size=192:cutoff=0.3174603175",
+             "-c:a", "pcm_f64le", music])
+        sources.append(music)
+    for source in sources:
+        for target in RATES:
+            configs = [("crfb", order) for order in (5, 6, 7)] + [("second-order", 7)]
+            if target == 64:
+                configs.append(("crfb-dsd64-h144", 7))
+            cases = [(kind, order, UNITY_DB, 0.62) for kind, order in configs]
+            cases.append(("crfb", 7, 4.35, 0.51))
+            for modulator, order, gain, bound in cases:
+                suffix = f"-{target}-{modulator}-{order}-{bound}"
+                options = ["--dither"] if target == 128 else []
+                result = run([args.fixture_encoder, source, "--out-dir", args.out, "--suffix", suffix,
+                              "--format", "dsf", "--rate", target, "--gain", gain, "--limit", bound,
+                              "--modulator", modulator, "--order", order, "--json", *options])
+                event = result["event"]
+                path = Path(event["output"])
+                assert path.resolve().parent == args.out.resolve()
+                clean = not any(event[field] for field in ("limited", "clipped", "resets"))
+                metrics = spectral_metrics(inspect(path)) if clean and source == hot else {}
+                emit(mode="unity_probe", source=source.name, target=target, modulator=modulator,
+                     order=order, bound=bound, gain_db=gain, **event, **metrics)
+                path.unlink()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("suite", choices=("matrix", "tune", "music", "selected", "higher"))
+    parser.add_argument("suite", choices=("matrix", "tune", "music", "selected", "higher", "unity-probe"))
     parser.add_argument("out", type=Path)
     for tool in ("encoder", "ffmpeg", "ffprobe", "fixture-encoder"):
         parser.add_argument("--" + tool, type=Path, required=True)
@@ -391,4 +419,4 @@ if __name__ == "__main__":
     args = parser.parse_args()
     args.out.mkdir()
     {"matrix": matrix, "tune": tune, "music": music, "selected": selected,
-     "higher": higher}[args.suite](args)
+     "higher": higher, "unity-probe": unity_probe}[args.suite](args)

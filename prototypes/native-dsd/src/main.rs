@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 mod container;
+mod gain;
 // Reuse BBT's DFF metadata precedence without linking its executable or changing it.
 #[allow(dead_code)]
 #[path = "../../../src/dsdiff.rs"]
@@ -15,9 +16,9 @@ use std::time::Instant;
 use anyhow::{bail, ensure, Context, Result};
 use clap::Parser;
 use container::{Format, Sink, Source};
-use dsd_upsample::modulator::InputBound;
 use dsd_upsample::{FilterPreset, InputFormat, ModulatorKind, Options, Output, Stream};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
 const CLOCK: u32 = 44_100;
@@ -43,9 +44,9 @@ struct Args {
     filter_size: u32,
     #[arg(long)]
     order: Option<usize>,
-    /// Encoder gain relative to the engine's 50% modulation PCM reference.
-    #[arg(long, default_value_t = 3.0, allow_negative_numbers = true)]
-    gain_db: f64,
+    /// Optional ceiling on the encoder dial. 6.020599913279624 is unity.
+    #[arg(long, allow_negative_numbers = true)]
+    gain_db: Option<f64>,
     #[arg(long, default_value = "crfb")]
     modulator: ModulatorKind,
     #[arg(long, default_value = "linear")]
@@ -56,12 +57,6 @@ struct Args {
     /// Disable TPDF dither for the DSD128 comparison.
     #[arg(long)]
     no_dither: bool,
-    /// Research setting. Use the engine's soft envelope instead of input clipping.
-    #[arg(long)]
-    soft_bound: bool,
-    /// Publish a measurement file even if its modulator input was limited.
-    #[arg(long)]
-    allow_limiting: bool,
 }
 
 fn main() {
@@ -126,21 +121,16 @@ fn convert(args: Args) -> Result<()> {
         mult: args.max_rate,
     });
     options.order = order;
-    options.gain_db = args.gain_db;
     options.modulator = args.modulator;
     options.filter = args.interpolator;
     options.dither = args.dither || (args.max_rate == 128 && !args.no_dither);
-    if args.soft_bound {
-        options.input_bound =
-            InputBound::default_soft(args.max_rate, dsd_upsample::DEFAULT_INPUT_LIMIT);
-    }
-    let mut stream = Stream::new(
-        InputFormat::Pcm {
-            rate: args.pcm_rate,
-        },
-        info.channels,
-        &options,
-    )?;
+    let gain_ceiling = args.gain_db.unwrap_or(gain::UNITY_DB);
+    ensure!(
+        (-120.0..=gain::UNITY_DB).contains(&gain_ceiling),
+        "gain ceiling must be at most unity ({:.14} dB on the encoder dial)",
+        gain::UNITY_DB
+    );
+    options.validate()?;
     let ffmpeg = args
         .ffmpeg
         .clone()
@@ -149,6 +139,31 @@ fn convert(args: Args) -> Result<()> {
         .canonicalize()?;
     verify_decoder(&ffmpeg)?;
 
+    let analysis_start = Instant::now();
+    let mut peak_scan = gain::PeakScan::new(args.pcm_rate, rate, options.filter, info.channels);
+    let analysis = decode_pcm(&ffmpeg, &input, &args, info.channels, |channels| {
+        peak_scan.push(channels);
+        Ok(())
+    })?;
+    let expected_floor = scale_count(info.samples, args.pcm_rate, info.sample_rate)?;
+    // A partial DSF input byte and SWR rounding can move the end by one frame.
+    ensure!(
+        analysis.frames > 0 && analysis.frames.abs_diff(expected_floor) <= 1,
+        "decoded {} PCM frames, expected about {expected_floor}",
+        analysis.frames
+    );
+    let interpolated_peak = peak_scan.finish();
+    options.gain_db = gain::safe_gain_db(interpolated_peak, options.dither, gain_ceiling)?;
+    let analysis_seconds = analysis_start.elapsed().as_secs_f64();
+
+    let encode_start = Instant::now();
+    let mut stream = Stream::new(
+        InputFormat::Pcm {
+            rate: args.pcm_rate,
+        },
+        info.channels,
+        &options,
+    )?;
     let parent = args
         .output
         .parent()
@@ -158,23 +173,14 @@ fn convert(args: Args) -> Result<()> {
         NamedTempFile::new_in(parent).context("creating destination-local staging file")?;
     let tags = source.tag.as_ref().map_or(0, Vec::len);
     let mut sink = Sink::new(staged.as_file_mut(), format, source, rate, samples)?;
-    let mut decoder = Decoder::start(&ffmpeg, &input, &args)?;
-    let mut stdout = decoder.0.stdout.take().context("missing decoder stdout")?;
-    let (mut frames, peak_pcm) = stream_pcm(&mut stdout, &mut stream, &mut sink, info.channels)?;
-    drop(stdout);
+    let decoded = encode_pcm(&mut stream, &mut sink, info.channels, |consume| {
+        decode_pcm(&ffmpeg, &input, &args, info.channels, consume)
+    })?;
     ensure!(
-        decoder.0.wait()?.success(),
-        "Deckard failed decoding source"
+        decoded.frames == analysis.frames && decoded.digest == analysis.digest,
+        "decoded input changed between peak analysis and encoding"
     );
-
-    let expected_floor = scale_count(info.samples, args.pcm_rate, info.sample_rate)?;
-    // SWR's integer frame count and DSF's partial input byte can differ from
-    // the exact container time by a single frame. Larger discrepancies fail.
-    ensure!(
-        frames > 0 && frames.abs_diff(expected_floor) <= 1,
-        "decoded {frames} PCM frames, expected about {expected_floor}"
-    );
-    let decoded_frames = frames;
+    let mut frames = decoded.frames;
     let mut padded_frames = 0;
     if scale_count(frames, rate, args.pcm_rate)? < samples {
         let zero = [&[0.0][..]; 6];
@@ -193,13 +199,12 @@ fn convert(args: Args) -> Result<()> {
         "encoder did not reach the planned sample count"
     );
     let counters = stream.counters();
-    let limited: u64 = counters.iter().map(|c| c.limited).sum();
     ensure!(
-        counters.iter().all(|c| c.clipped == 0 && c.resets == 0),
-        "modulator state clipped or reset: {counters:?}"
+        counters
+            .iter()
+            .all(|c| c.limited == 0 && c.clipped == 0 && c.resets == 0),
+        "modulator limited, clipped or reset; output discarded: {counters:?}"
     );
-    ensure!(limited == 0 || args.allow_limiting,
-        "modulator limited {limited} samples; reduce gain or explicitly allow limiting for measurement");
     sink.finish()?;
     let stored = container::verify(staged.as_file_mut(), format, info.channels, rate, samples)?;
     let final_stat = input.metadata()?;
@@ -218,10 +223,13 @@ fn convert(args: Args) -> Result<()> {
             "status":"converted", "engine":dsd_upsample::engine_id(), "decoder":DECKARD,
             "source_rate":mult, "target_rate":args.max_rate, "channels":info.channels,
             "source_samples":info.samples, "logical_samples":samples, "stored_samples":stored,
-            "pcm_rate":args.pcm_rate, "decoded_frames":decoded_frames, "padded_frames":padded_frames,
+            "pcm_rate":args.pcm_rate, "decoded_frames":decoded.frames, "padded_frames":padded_frames,
             "cutoff_hz":args.cutoff_hz, "filter_size":args.filter_size, "interpolator":args.interpolator.to_string(),
         "modulator":args.modulator.name(), "order":order, "gain_db":options.gain_db, "dither":options.dither,
-            "id3_bytes":tags, "peak_pcm":peak_pcm,
+            "id3_bytes":tags, "peak_pcm":analysis.peak_pcm, "peak_interpolated":interpolated_peak,
+            "recording_gain_db":options.gain_db - gain::UNITY_DB,
+            "input_bound":dsd_upsample::DEFAULT_INPUT_LIMIT,
+            "analysis_seconds":analysis_seconds, "encode_seconds":encode_start.elapsed().as_secs_f64(),
             "seconds":start.elapsed().as_secs_f64(),
             "counters":counters.iter().map(|c| json!({"limited":c.limited,"clipped":c.clipped,"resets":c.resets})).collect::<Vec<_>>()
         })
@@ -235,20 +243,62 @@ fn scale_count(count: u64, to: u32, from: u32) -> Result<u64> {
     )?)
 }
 
-fn stream_pcm(
-    reader: &mut impl Read,
+struct PcmStats {
+    frames: u64,
+    peak_pcm: f64,
+    digest: [u8; 32],
+}
+
+type PcmConsumer<'a> = dyn FnMut(&[&[f64]]) -> Result<()> + 'a;
+
+fn decode_pcm(
+    ffmpeg: &Path,
+    input: &Path,
+    args: &Args,
+    channels: u16,
+    mut consume: impl FnMut(&[&[f64]]) -> Result<()>,
+) -> Result<PcmStats> {
+    let mut decoder = Decoder::start(ffmpeg, input, args)?;
+    let mut stdout = decoder.0.stdout.take().context("missing decoder stdout")?;
+    let stats = read_pcm(&mut stdout, channels, &mut consume)?;
+    drop(stdout);
+    ensure!(
+        decoder.0.wait()?.success(),
+        "Deckard failed decoding source"
+    );
+    Ok(stats)
+}
+
+fn encode_pcm(
     stream: &mut Stream,
     sink: &mut Sink<'_>,
     channels: u16,
-) -> Result<(u64, f64)> {
+    read: impl FnOnce(&mut PcmConsumer<'_>) -> Result<PcmStats>,
+) -> Result<PcmStats> {
+    let mut encoded = vec![Vec::new(); usize::from(channels)];
+    read(&mut |planar| {
+        // The engine appends to the caller's output buffers.
+        for channel in &mut encoded {
+            channel.clear();
+        }
+        stream.push_pcm_into(planar, &mut encoded)?;
+        sink.write(&mut encoded)
+    })
+}
+
+fn read_pcm(
+    reader: &mut impl Read,
+    channels: u16,
+    consume: &mut PcmConsumer<'_>,
+) -> Result<PcmStats> {
     let channels = usize::from(channels);
     let frame_bytes = channels * 8;
     let block_bytes = BLOCK_FRAMES * frame_bytes;
     let mut bytes = Vec::with_capacity(block_bytes);
     let mut planar = vec![Vec::with_capacity(BLOCK_FRAMES); channels];
-    let mut encoded = vec![Vec::new(); channels];
     let mut frames = 0u64;
     let mut peak = 0.0f64;
+    let mut digest = Sha256::new();
     loop {
         bytes.clear();
         reader.take(block_bytes as u64).read_to_end(&mut bytes)?;
@@ -259,12 +309,8 @@ fn stream_pcm(
             bytes.len() % frame_bytes == 0,
             "decoder ended inside a PCM frame"
         );
+        digest.update(&bytes);
         for channel in &mut planar {
-            channel.clear();
-        }
-        // The engine appends to the caller's buffers. Keep capacity, discard
-        // the output of the previous push before accepting the next block.
-        for channel in &mut encoded {
             channel.clear();
         }
         for frame in bytes.chunks_exact(frame_bytes) {
@@ -275,17 +321,18 @@ fn stream_pcm(
                 channel.push(sample);
             }
         }
-        {
-            let mut channels = [&[][..]; 6];
-            for (view, channel) in channels.iter_mut().zip(&planar) {
-                *view = channel;
-            }
-            stream.push_pcm_into(&channels[..planar.len()], &mut encoded)?;
+        let mut views = [&[][..]; 6];
+        for (view, channel) in views.iter_mut().zip(&planar) {
+            *view = channel;
         }
-        sink.write(&mut encoded)?;
+        consume(&views[..channels])?;
         frames += (bytes.len() / frame_bytes) as u64;
     }
-    Ok((frames, peak))
+    Ok(PcmStats {
+        frames,
+        peak_pcm: peak,
+        digest: digest.finalize().into(),
+    })
 }
 
 fn verify_decoder(path: &Path) -> Result<()> {
@@ -370,7 +417,10 @@ mod tests {
         let mut stream = Stream::new(input, 1, &options)?;
         let bytes: Vec<_> = pcm.iter().flat_map(|sample| sample.to_le_bytes()).collect();
         assert_eq!(
-            stream_pcm(&mut Cursor::new(bytes), &mut stream, &mut sink, 1)?.0,
+            encode_pcm(&mut stream, &mut sink, 1, |consume| {
+                read_pcm(&mut Cursor::new(bytes), 1, consume)
+            })?
+            .frames,
             pcm.len() as u64
         );
         stream.finish(&mut |out| {

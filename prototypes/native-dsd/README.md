@@ -40,11 +40,21 @@ prototype serializes BBT's resolved text, its selected cover and chapters
 into ID3. Native DFF editing/mastering chunks and arbitrary DFF ID3 frames
 are outside that mapping.
 
-Successful conversions emit JSON with DSP settings, logical and stored
-sample counts and per-channel overload counters. An internal modulator
-clip or reset fails before publication. Input limiting also fails by
-default. `--allow-limiting` permits measurement of limited output.
-Use `--help` for additional filter, gain, dither and modulator experiments.
+The first streaming pass measures the peak after the same FIR interpolation
+used by the encoder. The second streaming pass applies one gain to the
+entire track, capped at original recording level and reduced only as needed
+to stay below the configured modulator bound. Both passes use bounded blocks,
+with no intermediate PCM file. Their decoded PCM hashes must match.
+`--gain-db` provides an optional lower ceiling on the encoder dial.
++6.020599913279624 dB on that dial corresponds to unity at the recording
+reference. There is no album-wide adjustment.
+
+Successful conversions emit JSON with DSP settings, recording-relative
+gain, peak and pass timings, logical and stored sample counts, and
+per-channel overload counters. Limiting, a state clip, or a reset
+discards the staged output. The separate `screen_modulator_bounds`
+example can probe stronger inputs and discards all generated bits.
+Use `--help` for the filter, dither and modulator options.
 The prototype uses read-only access, a destination-local temporary file,
 no-overwrite publication and a length/mtime check. Keep the source path
 stable during the conversion.
