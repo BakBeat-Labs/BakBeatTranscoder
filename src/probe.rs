@@ -1769,6 +1769,7 @@ mod tests {
             movflags: None,
             audio_block_size: None,
             preserve_artwork: false,
+            preserve_streams: false,
             aac_priming: None,
         }
     }
@@ -1828,6 +1829,7 @@ mod tests {
             audio_bit_depth: Some(16),
             cbr: false,
             preserve_artwork: true,
+            preserve_streams: false,
             ..shuffle_spec()
         };
 
@@ -1861,6 +1863,7 @@ mod tests {
             channels: Some(2),
             cbr: false,
             preserve_artwork: true,
+            preserve_streams: false,
             ..shuffle_spec()
         };
         assert!(audio("mp3", "mp3", 44100, 2, None, None).already_matches_spec(&spec));

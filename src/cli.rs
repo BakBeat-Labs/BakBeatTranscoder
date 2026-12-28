@@ -159,6 +159,11 @@ pub struct TranscodeArgs {
     #[arg(long)]
     pub video_filter: Option<String>,
 
+    /// Copy all compatible side streams and chapters during a Matroska video encode.
+    #[arg(long, conflicts_with_all = ["audio_only", "poster_artwork", "frame_rate", "bitrate",
+        "audio_profile", "sample_rate", "channels", "audio_block_size", "aac_priming", "movflags"])]
+    pub preserve_streams: bool,
+
     /// FFmpeg video profile for the primary output video stream.
     #[arg(long)]
     pub video_profile: Option<String>,
@@ -291,6 +296,11 @@ pub struct PlanArgs {
     /// FFmpeg video filter for the primary output video stream.
     #[arg(long)]
     pub video_filter: Option<String>,
+
+    /// Copy all compatible side streams and chapters during a Matroska video encode.
+    #[arg(long, conflicts_with_all = ["audio_only", "poster_artwork", "frame_rate", "bitrate",
+        "audio_profile", "sample_rate", "channels", "audio_block_size", "aac_priming", "movflags"])]
+    pub preserve_streams: bool,
 
     /// FFmpeg video profile for the primary output video stream.
     #[arg(long)]

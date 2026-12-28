@@ -103,9 +103,13 @@ impl FfmpegAdapter {
         metadata: Option<&dsdiff::MuxMetadata>,
     ) -> Result<Vec<String>, AdapterError> {
         let p = &node.params;
+        let preserve_streams = p.video_preservation.is_some();
         let mut args: Vec<String> = Vec::new();
 
         args.push("-y".into());
+        if preserve_streams {
+            args.extend(["-xerror".into(), "-noautorotate".into()]);
+        }
         if let Some(dsd) = &p.dsd_conversion {
             args.extend(["-xerror".into(), "-c:a".into(), dsd.decoder.clone()]);
         }
@@ -130,7 +134,9 @@ impl FfmpegAdapter {
             }
         }
 
-        if p.media_type == MediaType::Video {
+        if preserve_streams {
+            args.extend(["-map", "0", "-map_chapters", "0", "-c", "copy"].map(str::to_owned));
+        } else if p.media_type == MediaType::Video {
             if let Some(poster_path) = &p.poster_artwork_path {
                 args.extend(["-i".into(), poster_path.to_string_lossy().into_owned()]);
             }
@@ -237,7 +243,7 @@ impl FfmpegAdapter {
                     // strictness override is enabled.
                     args.extend(["-strict".into(), "-1".into()]);
                 }
-                if h264_bitstream_needs_legacy_sei_strip(vcodec) {
+                if !preserve_streams && h264_bitstream_needs_legacy_sei_strip(vcodec) {
                     args.extend(["-bsf:v:0".into(), "filter_units=remove_types=6".into()]);
                 }
             }
@@ -251,17 +257,27 @@ impl FfmpegAdapter {
                     None
                 }
             });
-            let video_filter =
-                video_filter_with_legacy_sdr_tags(base_video_filter, p.pixel_format.as_deref());
+            let video_filter = if preserve_streams {
+                base_video_filter
+            } else {
+                video_filter_with_legacy_sdr_tags(base_video_filter, p.pixel_format.as_deref())
+            };
             if let Some(filter) = video_filter {
                 args.extend(["-filter:v:0".into(), filter]);
             }
-            if let Some(fps) = p.frame_rate {
+            if preserve_streams {
+                args.extend(["-fps_mode:v:0".into(), "passthrough".into()]);
+            } else if let Some(fps) = p.frame_rate {
                 args.extend(["-r:v:0".into(), fps.to_string()]);
             }
             if let Some(pf) = &p.pixel_format {
-                args.extend(["-pix_fmt:v:0".into(), pf.clone()]);
-                if pf == "yuv420p" {
+                let pixel_format = if preserve_streams {
+                    format!("+{pf}")
+                } else {
+                    pf.clone()
+                };
+                args.extend(["-pix_fmt:v:0".into(), pixel_format]);
+                if !preserve_streams && pf == "yuv420p" {
                     args.extend([
                         "-colorspace:v:0".into(),
                         "bt709".into(),
@@ -283,6 +299,15 @@ impl FfmpegAdapter {
                     .map_err(AdapterError::UnsupportedCodec)?;
                 args.extend(["-level:v:0".into(), level]);
             }
+        }
+
+        if let Some(preservation) = &p.video_preservation {
+            for (index, disposition) in preservation.dispositions() {
+                args.extend([format!("-disposition:{index}"), disposition]);
+            }
+            args.extend(["-default_mode", "passthrough", "-f", "matroska"].map(str::to_owned));
+            args.push(output_path.to_string_lossy().into_owned());
+            return Ok(args);
         }
 
         // ── Audio track args ──────────────────────────────────────────────────
@@ -1042,6 +1067,7 @@ mod tests {
                 audio_bit_depth: None,
                 dsd_conversion: None,
                 preserve_artwork,
+                video_preservation: None,
                 video_codec: None,
                 video_bitrate_kbps: None,
                 width: None,
@@ -1088,6 +1114,7 @@ mod tests {
                 audio_bit_depth: None,
                 dsd_conversion: None,
                 preserve_artwork: true,
+                video_preservation: None,
                 video_codec: Some("xvid".to_string()),
                 video_bitrate_kbps: Some(256),
                 width: Some(320),
@@ -1865,7 +1892,7 @@ fn h264_bitstream_needs_legacy_sei_strip(codec: &str) -> bool {
 }
 
 /// Maps our caller-facing codec strings to FFmpeg codec names.
-fn codec_to_ffmpeg(codec: &str) -> Result<&'static str, AdapterError> {
+pub(crate) fn codec_to_ffmpeg(codec: &str) -> Result<&'static str, AdapterError> {
     if let Some(output) = audio_capabilities::output(codec) {
         return Ok(audio_capabilities::profile().encoder_name(output));
     }

@@ -144,6 +144,10 @@ pub struct EncodeParams {
     #[serde(default = "default_preserve_artwork")]
     pub preserve_artwork: bool,
 
+    /// Source facts required by an explicit stream-preserving video request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_preservation: Option<crate::video_preservation::VideoPreservation>,
+
     // ── Video stream ──────────────────────────────────────────────────────────
     // All None for audio-only nodes.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -369,6 +373,7 @@ mod tests {
             audio_bit_depth: None,
             dsd_conversion: None,
             preserve_artwork: true,
+            video_preservation: None,
             video_codec: None,
             video_bitrate_kbps: None,
             width: None,

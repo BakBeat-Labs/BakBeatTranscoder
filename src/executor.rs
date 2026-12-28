@@ -33,6 +33,12 @@ fn encode_and_publish(
     progress: Option<&mut dyn FnMut(EncodeProgressSample)>,
 ) -> Result<ArtifactInfo, AdapterError> {
     let output = &node.output_path;
+    if node.params.video_preservation.is_some() && !node.input.still_matches(&node.input_path) {
+        return Err(AdapterError::EncodeFailed {
+            path: node.input_path.clone(),
+            stderr: "source changed after stream preservation was planned".into(),
+        });
+    }
     let name = output
         .file_name()
         .ok_or_else(|| AdapterError::EncodeFailed {
@@ -75,6 +81,12 @@ fn encode_and_publish(
         });
     }
 
+    if node.params.video_preservation.is_some() && !node.input.still_matches(&node.input_path) {
+        return Err(AdapterError::EncodeFailed {
+            path: node.input_path.clone(),
+            stderr: "source changed during stream-preserving encode".into(),
+        });
+    }
     fs::rename(&staged.output_path, output)?;
     artifact.output_path = output.clone();
     Ok(artifact)

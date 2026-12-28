@@ -1,6 +1,6 @@
 [package]
 name = "bakbeat-transcoder"
-version = "1.8.2"
+version = "1.9.0"
 edition = "2021"
 description = "Deterministic audio transcoder for BakBeat device sync"
 license = "MPL-2.0"

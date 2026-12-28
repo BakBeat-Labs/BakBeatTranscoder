@@ -6,6 +6,62 @@ rejects artifacts that do not match the caller's requested technical shape.
 Consumers remain responsible for deciding whether a given artifact is suitable
 for a particular device.
 
+## Stream-preserving video encodes
+
+BBT 1.9.0 adds `--preserve-streams` to the existing `transcode` and `plan`
+commands. It encodes the primary picture and stream-copies the other supported
+streams into Matroska. Without the flag, the existing device-oriented stream
+mapping and encoder settings apply.
+
+For a video that needs a 720p landscape ceiling:
+
+```sh
+bbt --json transcode source.mkv --media video --preserve-streams \
+  --container matroska --video-codec av1 --width 1280 --height 720 \
+  --video-filter "scale=w='min(iw,1280)':h='min(ih,720)':force_original_aspect_ratio=decrease:force_divisible_by=2" \
+  --output-file staging/video.mkv --manifest staging/video.json --stop-on-error
+```
+
+Use 1920×1080 for the corresponding 1080p ceiling. A caller may choose its
+own bounding box and resize filter. Width and height without a filter request
+exact output dimensions. With a filter, the verifier checks the supplied
+bounds and measures the result. The caller owns the decision to transcode:
+ordinary import of an original, including a source already within the chosen
+ceiling, is a file copy outside BBT.
+
+- Use `--container matroska` (or `mkv`) and an `.mkv` output. Omit
+  `--codec` or use `--codec copy`. Audio is copied in its existing codec,
+  sample rate and channel layout. Supported subtitles and Matroska-compatible
+  attachments are copied. Track language, title and disposition are retained,
+  along with chapter timestamps and tags.
+- Omit audio encode controls, `--audio-only`, `--frame-rate`, `--poster-artwork`
+  and `--movflags`. The picture encoder must support the source pixel format.
+  Omit `--pixel-format` to use the source format, or specify that same format.
+  The existing video settings, such as `--video-bitrate`, still apply.
+- For supported static HDR, use AV1 with the source pixel format. BBT keeps
+  PQ or HLG signaling and verifies the retained color and available static
+  mastering and content-light metadata. It does not tone-map. Encodes with
+  Dolby Vision, dynamic HDR, in-band captions, rotated or interlaced picture
+  information, alternate picture tracks, or attached picture video streams
+  are rejected when those facts are detected. Encoder-private H.26x
+  unregistered SEI can be omitted. BBT warns when it encounters it.
+- The bundled muxer checks side-stream compatibility before the encode.
+  Unsupported tracks, such as MP4 `mov_text` subtitles, cause an error with a
+  diagnostic. BBT does not translate those subtitles or drop them to
+  complete an encode.
+- Inspection decodes the picture to check in-band metadata, including
+  metadata that first appears later in the file. Keep the existing NDJSON
+  phase and encode-progress handlers. A preservation refusal during
+  inspection emits `operation_failed` with phase `probe`. A completed
+  encode must also pass stream, chapter, frame-count, aspect-ratio, and
+  color verification before promotion. `bbt verify` rechecks those
+  expectations using the manifest even if the source has moved.
+- Use a caller-owned staging directory. A process-group cancellation stops
+  BBT and its encoder but abrupt termination can leave staging files.
+  Remove the caller-owned directory after cancellation. BBT uses the
+  existing size and modification-time source checks and does not hash media
+  payloads for this verification.
+
 ## Probe JSON contract
 
 `bbt probe` / `bbt --json probe` exposes measured video stream facts. Unknown

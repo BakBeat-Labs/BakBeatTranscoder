@@ -156,7 +156,9 @@ impl ResolvedCapabilities {
 
         // Check each job individually for unresolvable codec
         for job in jobs {
-            if !self.supports_audio_encoder(&job.params.audio_codec) {
+            if job.params.video_preservation.is_none()
+                && !self.supports_audio_encoder(&job.params.audio_codec)
+            {
                 errors.push(format!(
                     "this BBT installation cannot encode codec '{}' (file: {}); see bbt capabilities",
                     job.params.audio_codec,
@@ -234,6 +236,7 @@ mod tests {
                 audio_bit_depth: None,
                 dsd_conversion: None,
                 preserve_artwork: true,
+                video_preservation: None,
                 video_codec: Some("xvid".to_string()),
                 video_bitrate_kbps: Some(256),
                 width: Some(320),

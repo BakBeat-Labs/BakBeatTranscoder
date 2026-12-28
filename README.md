@@ -141,6 +141,7 @@ Useful flags:
 | `--frame-rate <fps>` | Requested frame rate. Omit to preserve source when available. |
 | `--pixel-format <fmt>` | Adapter pixel format, such as `yuv420p`. |
 | `--audio-only` | Keep the primary audio stream and tags. Discard artwork, chapters, and other streams. |
+| `--preserve-streams` | Opt in to stream-preserving video encoding to Matroska. See the [video preservation contract](docs/contracts/BBT-Video-Inspection-and-Verification.md#stream-preserving-video-encodes). |
 | `--aac-priming 0` | Force zero-priming AAC-LC (inferred for `--container ipod --extension m4b`). |
 | `--no-skip` | Force an encode even if the source already matches the requested spec. |
 | `--json` | Emit NDJSON progress events on stdout. |

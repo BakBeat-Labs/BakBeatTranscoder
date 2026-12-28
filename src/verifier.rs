@@ -387,7 +387,19 @@ pub(crate) fn validate_artifact_info(
     if scope == VerificationScope::ExistenceOnly {
         return VerificationStatus::Ok;
     }
-    compare_measured_artifact(node, artifact, expected_bits_per_sample)
+    let measured = compare_measured_artifact(node, artifact, expected_bits_per_sample);
+    if !measured.is_success() {
+        return measured;
+    }
+    if let Some(expected) = &node.params.video_preservation {
+        if let Err(error) = expected.verify(&artifact.output_path, artifact.width, artifact.height)
+        {
+            return VerificationStatus::ShapeMismatch {
+                detail: format!("stream preservation: {error:#}"),
+            };
+        }
+    }
+    measured
 }
 
 fn validate_record(
@@ -573,7 +585,8 @@ fn compare_measured_artifact(
 
     // Audio is mandatory for audio-only outputs. Video mappings use an
     // optional audio stream (`0:a:0?`), so only verify audio when present.
-    let audio_expected = params.media_type == MediaType::Audio || artifact.audio_codec.is_some();
+    let audio_expected = params.video_preservation.is_none()
+        && (params.media_type == MediaType::Audio || artifact.audio_codec.is_some());
     if audio_expected {
         let Some(actual_audio_codec) = artifact.audio_codec.as_deref() else {
             return VerificationStatus::ShapeMismatch {
@@ -688,6 +701,23 @@ fn compare_measured_artifact(
             None => {
                 return VerificationStatus::ShapeMismatch {
                     detail: "dimensions: required measurement unavailable".to_string(),
+                }
+            }
+        }
+    }
+
+    if params.video_preservation.is_some() && params.video_filter.is_some() {
+        for (axis, bound, observed) in [
+            ("width", params.width, artifact.width),
+            ("height", params.height, artifact.height),
+        ] {
+            if let Some(bound) = bound {
+                if !observed.is_some_and(|observed| observed <= bound) {
+                    return VerificationStatus::ShapeMismatch {
+                        detail: format!(
+                            "video {axis}: expected at most {bound}, found {observed:?}"
+                        ),
+                    };
                 }
             }
         }
@@ -965,6 +995,7 @@ mod tests {
                 audio_bit_depth: None,
                 dsd_conversion: None,
                 preserve_artwork: true,
+                video_preservation: None,
                 video_codec: None,
                 video_bitrate_kbps: None,
                 width: None,

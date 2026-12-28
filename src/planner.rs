@@ -71,11 +71,17 @@ pub fn build_plan(
     for (idx, input_path) in inputs.iter().enumerate() {
         let probe_start = std::time::Instant::now();
         let source_info = inspect_media(input_path)?;
-        let elapsed_ms = probe_start.elapsed().as_millis() as u64;
-
-        on_probed(idx + 1, total, input_path, elapsed_ms);
+        if !spec.preserve_streams {
+            on_probed(
+                idx + 1,
+                total,
+                input_path,
+                probe_start.elapsed().as_millis() as u64,
+            );
+        }
 
         if !force
+            && !spec.preserve_streams
             && source_info.already_matches_spec(spec)
             && (spec.media_type != crate::graph::MediaType::Audio
                 || spec.preserve_artwork
@@ -98,10 +104,37 @@ pub fn build_plan(
             }
         }
 
-        let params = resolve_params(&source_info, spec)
+        let mut params = resolve_params(&source_info, spec)
             .with_context(|| format!("planning {}", input_path.display()))?;
         let fingerprint = fingerprint_source(input_path, &source_info)?;
-
+        if spec.preserve_streams {
+            anyhow::ensure!(
+                output_path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("mkv")),
+                "--preserve-streams requires an .mkv output path"
+            );
+            let preservation =
+                crate::video_preservation::VideoPreservation::prepare(input_path, &params)
+                    .with_context(|| {
+                        format!("cannot preserve video content in {}", input_path.display())
+                    })?;
+            params.pixel_format = Some(preservation.pixel_format().to_owned());
+            params.frame_rate = None;
+            params.video_preservation = Some(preservation);
+            anyhow::ensure!(
+                fingerprint.still_matches(input_path),
+                "source changed while checking stream preservation: {}",
+                input_path.display()
+            );
+            on_probed(
+                idx + 1,
+                total,
+                input_path,
+                probe_start.elapsed().as_millis() as u64,
+            );
+        }
         jobs.push(PlannedJob {
             source_path: input_path.clone(),
             output_path,
@@ -365,6 +398,7 @@ fn resolve_params(source: &MediaInfo, spec: &TranscodeSpec) -> Result<EncodePara
         movflags: spec.movflags.clone(),
         audio_block_size: spec.audio_block_size,
         preserve_artwork: spec.preserve_artwork,
+        video_preservation: None,
         gapless_trim,
         aac_priming: spec.aac_priming,
         extra: BTreeMap::new(),

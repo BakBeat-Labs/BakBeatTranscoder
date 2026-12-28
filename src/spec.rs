@@ -55,6 +55,9 @@ pub struct TranscodeSpec {
     /// files, avoiding any direct post-process call to ffmpeg.
     pub preserve_artwork: bool,
 
+    #[serde(default)]
+    pub preserve_streams: bool,
+
     /// Requested AAC encoder priming in PCM samples. `Some(0)` forces the
     /// zero-priming AAC-LC ipod/m4b path. Inferred for `--container ipod
     /// --extension m4b` even when this is `None`.

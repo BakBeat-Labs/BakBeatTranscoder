@@ -22,6 +22,7 @@ mod progress;
 mod resolver;
 mod spec;
 mod verifier;
+mod video_preservation;
 
 use std::path::PathBuf;
 use std::process::{self, Command};
@@ -113,6 +114,7 @@ fn cmd_transcode(args: cli::TranscodeArgs, json: bool) -> Result<()> {
         &args.movflags,
         args.audio_block_size,
         args.audio_only,
+        args.preserve_streams,
         args.aac_priming,
     )?;
 
@@ -152,7 +154,16 @@ fn cmd_transcode(args: cli::TranscodeArgs, json: bool) -> Result<()> {
                 elapsed_ms,
             });
         },
-    )?;
+    )
+    .map_err(|error| {
+        if spec.preserve_streams {
+            emitter.emit(Event::OperationFailed {
+                phase: Some(Phase::Probe),
+                error: format!("{error:#}"),
+            });
+        }
+        error
+    })?;
 
     emitter.emit(Event::PhaseComplete {
         phase: Phase::Probe,
@@ -299,6 +310,7 @@ fn cmd_plan(args: cli::PlanArgs, json: bool) -> Result<()> {
         &args.movflags,
         args.audio_block_size,
         args.audio_only,
+        args.preserve_streams,
         args.aac_priming,
     )?;
 
@@ -332,7 +344,16 @@ fn cmd_plan(args: cli::PlanArgs, json: bool) -> Result<()> {
                 elapsed_ms,
             });
         },
-    )?;
+    )
+    .map_err(|error| {
+        if spec.preserve_streams {
+            emitter.emit(Event::OperationFailed {
+                phase: Some(Phase::Probe),
+                error: format!("{error:#}"),
+            });
+        }
+        error
+    })?;
 
     emitter.emit(Event::PhaseComplete {
         phase: Phase::Probe,
@@ -823,11 +844,34 @@ fn resolve_transcode_spec(
     movflags: &Option<String>,
     audio_block_size: Option<u32>,
     audio_only: bool,
+    preserve_streams: bool,
     aac_priming: Option<u32>,
 ) -> Result<TranscodeSpec> {
-    let codec = codec
-        .as_deref()
-        .ok_or_else(|| anyhow::anyhow!("--codec must be specified"))?;
+    let codec = if preserve_streams {
+        anyhow::ensure!(
+            matches!(media, CliMediaType::Video),
+            "--preserve-streams requires --media video"
+        );
+        anyhow::ensure!(
+            codec.as_deref().map_or(true, |codec| codec == "copy"),
+            "--preserve-streams copies audio; omit --codec or use --codec copy"
+        );
+        anyhow::ensure!(
+            matches!(container.as_deref(), Some("matroska" | "mkv")),
+            "--preserve-streams requires --container matroska (or mkv)"
+        );
+        anyhow::ensure!(
+            extension
+                .as_deref()
+                .map_or(true, |extension| extension == "mkv"),
+            "--preserve-streams requires --extension mkv"
+        );
+        "copy"
+    } else {
+        codec
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("--codec must be specified"))?
+    };
     if matches!(media, CliMediaType::Video) && video_codec.is_none() {
         return Err(anyhow::anyhow!(
             "--video-codec must be specified for --media video"
@@ -855,7 +899,11 @@ fn resolve_transcode_spec(
     let default_extension = output
         .filter(|target| container == default_container && container == target.container)
         .map_or(container, |target| target.extension.as_str());
-    let extension = extension.as_deref().unwrap_or(default_extension);
+    let extension = extension.as_deref().unwrap_or(if preserve_streams {
+        "mkv"
+    } else {
+        default_extension
+    });
 
     Ok(TranscodeSpec {
         media_type: match media {
@@ -885,6 +933,7 @@ fn resolve_transcode_spec(
         cbr,
         extension: extension.to_string(),
         preserve_artwork: !audio_only,
+        preserve_streams,
         aac_priming,
     })
 }
