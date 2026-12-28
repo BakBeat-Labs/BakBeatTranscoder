@@ -1,0 +1,23 @@
+[package]
+name = "bbt-native-dsd-prototype"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.100"
+license = "MPL-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4.6", features = ["derive"] }
+dsd-upsample = { git = "https://github.com/dsd-toolbox/dsd-upsample-rs.git", rev = "4a11f18ec509ea4e3303bd225ddbbcada47b81c8" }
+dsd2pcm = "=0.3.1"
+id3 = "=1.14.0"
+serde_json = "1"
+tempfile = "3"
+tracing = "0.1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

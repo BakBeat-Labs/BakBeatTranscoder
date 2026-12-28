@@ -2,6 +2,67 @@
 
 December 28, 2026 · BBT baseline `6fc6ee8` · Windows x86-64 development evidence
 
+## Follow-up prototype
+
+The [standalone Rust prototype](../prototypes/native-dsd/README.md) uses its own Cargo workspace and lock. It spawns BBT's local Deckard p10 binary and reads interleaved f64le from its stdout in 4,096-frame blocks. The pinned `dsd-upsample` Rust streaming API receives planar doubles. The pinned `dsd2pcm` writers pack native one-bit DSF and DFF into a seekable, destination-local temporary file. The helper checks Deckard's reported version, keeps stdout backpressured, verifies the full decoded frame count and the staged artifact, and publishes without replacing an existing path. The existing BBT conversion and distribution paths have no dependency on the helper.
+
+The standalone CLI treats a supported source rate as pass-through and exits before launching the decoder. For a higher rate it selects the caller's ceiling in the 44.1 kHz family. It uses the source container's integer bit count to determine the output length, rather than trusting the decoder's rounded presentation duration. DSF stores the exact floored count. DFF rounds up to the next complete byte per channel and fills surplus bits with the idle pattern. The 45,158,459-bit DSF edge fixture yields 5,644,807 logical DSD64 bits. DSF stores that exact count, and DFF stores 5,644,808 bits. Failed/truncated input, an existing hard-link destination and modulator state failures leave the destination unpublished. The first development matrix exposed a repeated-block defect when the streaming library appended to reused buffers. The helper now clears their lengths between pushes. A Rust test compares the complete result against one encoder push, and the matrix checks tone levels and placement as well as geometry.
+
+DSF input tags are validated and copied byte for byte to both outputs. DFF input uses BBT's shared reader and precedence rules, then serializes resolved text, selected artwork and chapters as ID3. This preserves ordinary metadata and the original cover bytes but does not retain arbitrary frames or native DFF mastering chunks. The prototype accepts raw DFF and DSF with recognized mono, stereo, 5.0 and 5.1 channel order. DST decode, uncommon/unknown layouts, other rate families, device playback and signed package compatibility remain outside this validation. Process failure cleanup uses Rust drops. Abrupt termination can leave a scratch file, and the source length and mtime check is not a file-identity lock.
+
+### DSD64 tuning
+
+The sources were generated as a seven-second DSD512 fixture with silence, an approximately −86 dBFS tone, a steady 1 kHz tone, a near-full SACD-level tone, isolated impulses, frequency markers, and a high-crest-factor 1+19 kHz signal. The source was encoded once with the pinned Rust CLI. The sweep exercised 44 distinct SWR/modulator combinations, including 88.2, 176.4 and 352.8 kHz float intermediates, 24.5–32 kHz cutoffs, CRFB orders 5–8, the H∞ 1.44 variant, optional TPDF dither, gain and interpolator settings. FFT metrics use coherent half-second windows with the same unit mean-square reference as the original investigation.
+
+The selected **evaluation presets** use a 176.4 kHz double PCM intermediate, 28 kHz cutoff, SWR filter size 192, linear interpolation, +3 dB encoder gain, and order seven. DSD128 enables TPDF dither. DSD64 and DSD256 leave it off. The gain nominally leaves the output 3.02 dB below the decoded source and gives more room for peaks than the +6.02 dB unity-matching option. The helper refuses input limiting by default and reports it only when explicitly admitted for an experiment. The presets are provisional choices for the verification files.
+
+| DSD64 candidate | Mid-tone SINAD | Hot-tone SINAD | Quiet noise | Silence noise | 50–100 kHz, mid tone |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 352.8 kHz, 30 kHz/192, order 5, 0 dB | 50.95 | 103.78 | −112.08 | −119.46 | −34.05 |
+| 88.2 kHz, 28 kHz/192, order 7, +3 dB | 89.13 | 88.83 | −73.98 | −73.95 | −29.56 |
+| 176.4 kHz, 28 kHz/128, order 6, +6.02 dB, TPDF | 97.04 | 103.91 | −99.13 | −100.35 | −30.81 |
+| **176.4 kHz, 28 kHz/192, order 7, +3 dB** | **89.82** | **92.28** | **−120.08** | **−120.17** | **−29.57** |
+| 176.4 kHz, 28 kHz/192, order 6, +6.02 dB, TPDF | 92.50 | 99.09 | −105.62 | −115.25 | −30.88 |
+
+SINAD is in dB. Integrated noise is in dBFS. The chosen setting improves silence and low-level noise on this fixture and leaves headroom, with more ultrasonic energy than order five. Small changes in operating point still caused large changes in noise and distortion. For example, the 88.2 kHz case with the same modulator order and gain showed a much higher audible-band floor. In the selected SWR intermediate the measured tone response rounded to 0.00 dB relative to 1 kHz from 32 Hz to 25 kHz, and was −99.27 dB at 30 kHz and −114.53 dB at 40 kHz. The 24.5 kHz filter measured −36.51 dB at 25 kHz and −125.54 dB at 40 kHz. These are discrete tone measurements. The raw DSD output has newly generated ultrasonic noise even when the intermediate strongly rejects those frequencies.
+
+The higher-rate follow-up compared 14 order/dither pairs under the same PCM filter and gain. DSD128 order seven with dither improved quiet noise from −116.89 to −141.30 dBFS and hot-tone SINAD from 67.83 to 128.73 dB versus order six without dither. The 50–100 kHz mid-tone band rose from −54.96 to −49.56 dBFS. DSD256 order seven without dither improved mid-tone SINAD from 65.99 to 115.69 dB and reduced the mid-tone 50–100 kHz band from −81.69 to −95.13 dBFS. Compared with order six without dither, it raised the quiet floor by about 6 dB and reduced hot-tone SINAD by about 6 dB. The choice balances those measurements on this fixture. It needs confirmation on independent low-level and high-crest signals.
+
+On the isolated impulse, all three selected outputs peaked 1.77 µs after the source peak with the same 20 kHz reconstruction window. Peak level was −28.30 dBFS versus −25.28 dBFS in the source. Hot-tone harmonic distortion (orders 2–20, relative to the fundamental) was −118.83, −155.22 and −140.85 dB at DSD64, DSD128 and DSD256. Mid-tone 100–200 kHz energy was −24.88, −28.69 and −48.92 dBFS respectively. All three completed the silence, low-level, near-full and transient suite without limit events, clips or resets. Driving DSD64 at +12 dB instead reached 6,152,013 limited samples across both channels with either bound mode, and refused publication until the explicit measurement flag was set. With that flag the hot-tone SINAD was 12.98 dB for the clipping bound and 95.51 dB for the soft bound, with zero internal state clips or resets. Soft limiting changed the waveform level and is not enabled in the evaluation presets.
+
+### Streaming and music checks
+
+The prototype ran the complete stereo matrix of six reductions and four raw DSF/DFF pairings. Each set of four yielded identical canonical one-bit audio, the expected codec and byte rate in p10 ffprobe, and the exact expected length on divisible fixtures. Twelve additional mono, 5.0 and 5.1 marker tests established channel layout and order across all four pairings. The smallest assigned-to-unassigned marker separation in the multichannel cases was 87.93 dB. The DFF metadata fixture combined native artist text with ID3 title and artwork, survived DFF → DSF, and confirmed the cover payload.
+
+On sampler track 02, the 77.84-second DSD512 → DSD64 DSF run took 17.87 seconds (4.36× real time) and produced exactly 219,695,616 bits per channel. It retained the entire ID3 block verbatim. The sampled combined working set was 19.83 MiB with no PCM file. The original Python proof reached 4.76× on this track with different filtering, gain and modulator settings. The 88.2 kHz alternatives ran faster on synthetic input but had substantially higher audible-band floors in some windows. After 20 kHz low-pass decoding and fitting offset and linear gain, seconds 1–7 of the new output had RMS residuals of −93.79 dB left and −99.99 dB right relative to the source. The fit needed +3.02 dB gain and about −1.27 frames at 88.2 kHz on both channels. That measures one comparison in the audible band. Neither that residual nor the throughput result substitutes for hardware playback.
+
+Repeating the full-track conversion with the reproducible build took 17.61 seconds (4.42×), at 6.96 MiB and 12.82 MiB sampled RSS for the encoder and decoder. The final Release verification took 18.42 seconds (4.23×) and produced the same DSF SHA-256 as the player file. The longest test processed sampler track 03 (169.960 s) in 39.62 s with 19.78 MiB combined sampled RSS. Track 04 (136.360 s) took 32.17 s with 19.79 MiB. Track 02 runs covered both containers at every valid reduction, at 19.28–21.97 MiB combined sampled RSS. These measurements used 20 ms process samples and local output storage. All 14 player files matched their source edition's duration, kept its full ID3 block including artwork, and had zero limiting, state clips and resets. The three source editions and two additional tracks were hash-checked before and after. The files, index and SHA-256 manifest were generated in the ignored `target/native-dsd-player-verification` directory.
+
+The DSD128 preset still had about −80 dBFS of residual energy in the 20 Hz–20 kHz band after removing the two driven bins from the near-full 1+19 kHz signal. The same measure was −104.69 dBFS for DSD64 and −140.47 dBFS for DSD256. Stability counters alone do not capture this behavior. Before integrating with BBT, review the audible-band and ultrasonic limits against independent fixtures, confirm player behavior and artwork support, and repeat the matrix on macOS arm64 and Linux x86-64. Test longer quiet and overload sequences, DST and other channel layouts before expanding the claimed input scope.
+
+### Prototype reproduction
+
+Use the same Deckard paths and versions listed in the original investigation below. The prototype pins `dsd-upsample-rs` to the original investigated commit and pins the container library `dsd2pcm` to 0.3.1. The encoder library's version string remains 0.4.2. The Windows build used Rust 1.100.1 (MSVC x86-64) and `cargo build --locked --release --manifest-path prototypes/native-dsd/Cargo.toml`. In two independent target directories, offline Release rebuilds produced the same executable SHA-256, `FEBB0196BF618D0C8A03827C2E8F2B88C85704D7D3F83B00BC8EAAC7FBE2978C`. The prototype's MSVC linker flags enable reproducible PE metadata and a relative PDB name. The standalone Rust regression, Clippy with warnings denied, and four existing BBT DSD integration tests passed. macOS arm64 and Linux x86-64 execution need hosts with the corresponding pinned BBT bundle. This session had Windows only and no WSL distribution or container runtime.
+
+To repeat the binary check after the initial build caches the locked dependencies, build twice with the same command plus `--offline --target-dir "$W/build-a"` and `--offline --target-dir "$W/build-b"`, then compare the hashes of the two `release/bbt-native-dsd-prototype.exe` files. The observed match covers independent build directories on the same host and toolchain.
+
+Generate the raw DSF/DFF test fixtures with the original `measure.py` command below. Use the previously pinned research CLI for `$Cli`. The analysis environment used Python 3.10, NumPy 2.2.6, SciPy 1.15.3 and, for process RSS, psutil 7.2.1. Run the following with absolute paths for the tools and fresh output directories. All music outputs belong in local scratch and outside the repository history.
+
+```powershell
+$Lab = 'prototypes/native-dsd/lab.py'
+$Exe = (Resolve-Path 'prototypes/native-dsd/target/release/bbt-native-dsd-prototype.exe').Path
+$Common = @('--encoder', $Exe, '--ffmpeg', $Ffmpeg, '--ffprobe', $Ffprobe, '--fixture-encoder', $Cli)
+python $Lab matrix "$W/prototype-matrix" @Common --fixtures "$W/fixtures"
+python $Lab tune "$W/prototype-tune" @Common
+python $Lab higher "$W/prototype-higher" @Common --signal-source "$W/prototype-tune/signals-512.dsf"
+python $Lab selected "$W/prototype-selected" @Common --signal-source "$W/prototype-tune/signals-512.dsf"
+python $Lab music "$W/player-verification" @Common --pack $Pack
+```
+
+On macOS and Linux, use the same arguments with the extensionless executable and appropriate shell syntax. The matrix checks packed bits, channel markers, metadata, exact counts, clipping counters, pass-through and the pre-existing hard-link guard. The music suite samples the helper and decoder working sets separately and checks source hashes independently of the prototype.
+
+## Original investigation
+
 ## Decision
 
 All six requested rate reductions are feasible as genuine 1-bit output. BBT's existing Deckard decoder and a separately built Rust encoder produced both DSF and DFF from both raw input formats at every requested rate. A streaming trial used BBT's existing decoder and the Rust C API to produce DSF from a full DSD512 track with bounded working memory and no PCM file.
