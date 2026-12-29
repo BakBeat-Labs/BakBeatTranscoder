@@ -17,7 +17,7 @@ use crate::cli::{AudioInputArgs, DecodeArgs, ExtractArtworkArgs, RemuxArgs};
 use crate::spec::TranscodeSpec;
 use crate::{aal, binaries, dsdiff, mp4_aac, planner, probe};
 
-mod oma;
+pub(crate) mod oma;
 
 const RAW_PCM: &[&str] = &[
     "alaw", "f32be", "f32le", "f64be", "f64le", "mulaw", "s16be", "s16le", "s24be", "s24le",
@@ -176,92 +176,25 @@ pub fn inspect(source: &AudioInputArgs) -> Result<()> {
     let path = local_file(&source.input)?;
     let options = input_options(source)?;
     let detected = probe::detect_container(&path);
-    if aal::inspect(&path)?.is_some() {
-        let info = probe::probe_audio_file(&path)?;
-        println!(
-            "{}",
-            json!({
-                "schema_version": 1, "summary": info,
-                "audio_streams": [{
-                    "index": 0, "codec": info.codec, "sample_rate_hz": info.sample_rate_hz,
-                    "channels": info.channels, "bits_per_sample": info.bits_per_sample,
-                    "channel_layout": "stereo", "duration_secs": info.duration_secs,
-                    "profile": info.profile, "tags": info.tags,
-                }],
-                "artwork": [], "chapters": [],
-            })
-        );
-        return Ok(());
-    }
-    let dsd = matches!(detected, Some("dsf" | "dsdiff"));
-    let mut options = options;
-    if dsd {
-        options.push("-nofind_stream_info".into());
-    }
-    let details = inspect_streams(&path, &options)?;
-    let summary = if dsd {
-        let probe::MediaInfo::Audio(audio) = probe::inspect_media(&path)? else {
-            unreachable!("DSD inputs are audio")
-        };
-        audio
+    let mut summary = if let Some(file) = aal::inspect(&path)? {
+        probe::aal_audio_info(&path, path.metadata()?.len(), &file)
+    } else if let Some(container @ ("dsf" | "dsdiff")) = detected {
+        let options: Vec<_> = options.iter().map(String::as_str).collect();
+        probe::inspect_dsd_file(&path, container, &options)?
     } else {
+        let details = inspect_streams(&path, &options)?;
         probe::parse_ffprobe_audio(&path, &details)?
     };
-    let audio: Vec<_> = audio_streams(&details).map(|stream| {
-        let number = |key: &str| stream[key].as_str().and_then(|value| value.parse::<u64>().ok());
-        json!({
-            "index": stream["index"], "codec": stream_codec(stream),
-            "profile": stream["profile"], "sample_format": stream["sample_fmt"],
-            "sample_rate_hz": if dsd { summary.sample_rate_hz.map(u64::from) } else { number("sample_rate") },
-            "channels": stream["channels"], "channel_layout": stream["channel_layout"],
-            "bits_per_sample": stream["bits_per_sample"].as_u64().filter(|bits| *bits > 0)
-                .or_else(|| number("bits_per_raw_sample")),
-            "bit_rate_bps": number("bit_rate"),
-            "duration_secs": stream["duration"].as_str().and_then(|value| value.parse::<f64>().ok()),
-            "tags": stream["tags"].as_object().cloned().unwrap_or_default(),
-        })
-    }).collect();
-    let mut artwork: Vec<_> = streams(&details)
-        .filter(|stream| probe::stream_is_attached_pic(stream))
-        .map(|stream| {
-            json!({
-                "index": stream["index"], "codec": stream["codec_name"],
-                "width": stream["width"], "height": stream["height"],
-            })
-        })
-        .collect();
-    if artwork.is_empty() && summary.has_artwork {
-        artwork.push(json!({ "index": null }));
+    summary.finish_inspection();
+    if source.input_channels.is_some() {
+        // The PCM demuxer needs a layout option to accept a user-supplied count.
+        summary.omit_count_only_layout();
     }
-    let chapters: Vec<_> = if detected == Some("dsdiff") {
-        dsdiff::read(&path)?
-            .chapters
-            .iter()
-            .map(|chapter| {
-                let title = chapter
-                    .frames
-                    .iter()
-                    .find(|frame| frame.id() == "TIT2")
-                    .and_then(|frame| frame.content().text());
-                json!({
-                    "start_secs": f64::from(chapter.start_time) / 1000.0,
-                    "end_secs": f64::from(chapter.end_time) / 1000.0,
-                    "title": title,
-                })
-            })
-            .collect()
-    } else {
-        details["chapters"].as_array().into_iter().flatten().map(|chapter| json!({
-            "start_secs": chapter["start_time"].as_str().and_then(|value| value.parse::<f64>().ok()),
-            "end_secs": chapter["end_time"].as_str().and_then(|value| value.parse::<f64>().ok()),
-            "title": chapter["tags"]["title"],
-        })).collect()
-    };
     println!(
         "{}",
         json!({
-            "schema_version": 1, "summary": summary, "audio_streams": audio,
-            "artwork": artwork, "chapters": chapters,
+            "schema_version": 1, "summary": summary, "audio_streams": summary.audio_streams,
+            "artwork": summary.details.artwork, "chapters": summary.details.chapters,
         })
     );
     Ok(())

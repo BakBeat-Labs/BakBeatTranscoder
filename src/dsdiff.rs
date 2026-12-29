@@ -20,6 +20,8 @@ pub struct Metadata {
     pub tags: BTreeMap<String, String>,
     pub picture: Option<Picture>,
     pub chapters: Vec<Chapter>,
+    pub channel_ids: Vec<[u8; 4]>,
+    pub loudspeaker_config: Option<u16>,
     raw_payload_bytes: Option<u64>,
     dst_duration_secs: Option<f64>,
 }
@@ -106,8 +108,18 @@ pub fn read(path: &Path) -> Result<Metadata> {
                     let mut child_offset = chunk.payload.start + 4;
                     while child_offset < chunk.payload.end {
                         let child = Chunk::read(&mut file, child_offset, chunk.payload.end)?;
-                        if matches!(&child.id, b"ID3 " | b"id3 ") {
-                            properties.append_id3(&mut file, &child);
+                        match &child.id {
+                            b"ID3 " | b"id3 " => properties.append_id3(&mut file, &child),
+                            b"CHNL" => {
+                                result.channel_ids =
+                                    read_channel_ids(&mut file, &child).unwrap_or_default();
+                            }
+                            b"LSCO" if child.payload.end - child.payload.start >= 2 => {
+                                let mut value = [0; 2];
+                                file.read_exact(&mut value)?;
+                                result.loudspeaker_config = Some(u16::from_be_bytes(value));
+                            }
+                            _ => {}
                         }
                         child_offset = child.next;
                     }
@@ -144,6 +156,23 @@ pub fn read(path: &Path) -> Result<Metadata> {
         top_level.chapters
     };
     Ok(result)
+}
+
+fn read_channel_ids(file: &mut File, chunk: &Chunk) -> Result<Vec<[u8; 4]>> {
+    let size = chunk.payload.end - chunk.payload.start;
+    ensure!(size >= 2, "truncated DSDIFF CHNL count");
+    let mut count = [0; 2];
+    file.read_exact(&mut count)?;
+    let count = u16::from_be_bytes(count);
+    ensure!(
+        size >= 2 + 4 * u64::from(count),
+        "truncated DSDIFF CHNL identifiers"
+    );
+    let mut ids = vec![[0; 4]; usize::from(count)];
+    for id in &mut ids {
+        file.read_exact(id)?;
+    }
+    Ok(ids)
 }
 
 fn read_native_tags(
@@ -185,6 +214,26 @@ fn read_native_tags(
 }
 
 impl Metadata {
+    /// DSDIFF defines stereo and ITU-R multichannel speaker orders.
+    /// LSCO alone describes a speaker configuration, not the CHNL order.
+    pub fn channel_layout(&self) -> Option<&'static str> {
+        const STEREO: [[u8; 4]; 2] = [*b"SLFT", *b"SRGT"];
+        const SURROUND: [[u8; 4]; 5] = [*b"MLFT", *b"MRGT", *b"C   ", *b"LS  ", *b"RS  "];
+        const SURROUND_LFE: [[u8; 4]; 6] =
+            [*b"MLFT", *b"MRGT", *b"C   ", *b"LFE ", *b"LS  ", *b"RS  "];
+        let (layout, config) = match self.channel_ids.as_slice() {
+            channels if channels == STEREO => ("stereo", 0),
+            channels if channels == SURROUND => ("5.0(side)", 3),
+            channels if channels == SURROUND_LFE => ("5.1(side)", 4),
+            _ => return None,
+        };
+        match self.loudspeaker_config {
+            None | Some(0xffff) => Some(layout),
+            Some(declared) if declared == config => Some(layout),
+            Some(_) => None,
+        }
+    }
+
     pub fn duration_secs(&self, bit_rate: u64) -> Option<f64> {
         self.dst_duration_secs.or_else(|| {
             let bytes = self.raw_payload_bytes.filter(|&bytes| bytes > 0)?;
@@ -200,89 +249,7 @@ impl Metadata {
                 return;
             }
         };
-        let mut fields = BTreeMap::new();
-        for frame in tag.frames() {
-            let key = match frame.id() {
-                "TIT2" => "title",
-                "TPE1" => "artist",
-                "TALB" => "album",
-                "TPE2" => "album_artist",
-                "TCOM" => "composer",
-                "TPE3" => "conductor",
-                "TCON" => "genre",
-                "TRCK" => "track",
-                "TPOS" => "disc",
-                "TYER" | "TDRC" => "date",
-                "TIT1" | "GRP1" => "grouping",
-                "TCOP" => "copyright",
-                "TPUB" => "publisher",
-                "TENC" => "encoded_by",
-                "TSRC" => "isrc",
-                "TBPM" => "bpm",
-                "TCMP" => "compilation",
-                "TSOT" => "title-sort",
-                "TSOP" => "artist-sort",
-                "TSOA" => "album-sort",
-                "TSO2" => "tso2",
-                "TSOC" => "tsoc",
-                _ => "",
-            };
-            if let Some(text) = frame.content().text_values() {
-                let key = if key.is_empty() {
-                    frame.id().to_ascii_lowercase()
-                } else {
-                    key.into()
-                };
-                let value = text.collect::<Vec<_>>().join("; ");
-                if !value.is_empty() {
-                    fields.entry(key).or_insert(value);
-                }
-            }
-        }
-        for (key, number, total) in [
-            ("track", tag.track(), tag.total_tracks()),
-            ("disc", tag.disc(), tag.total_discs()),
-        ] {
-            if let Some(number) = number {
-                let text =
-                    total.map_or_else(|| number.to_string(), |total| format!("{number}/{total}"));
-                fields.insert(key.into(), text);
-            }
-        }
-        if let Some(genre) = tag.genre_parsed() {
-            fields.insert("genre".into(), genre.into_owned());
-        }
-        if let Some(date) = tag.date_recorded() {
-            fields.insert("date".into(), date.to_string());
-        }
-
-        for comment in tag.comments() {
-            localized(
-                &mut fields,
-                "comment",
-                &comment.lang,
-                &comment.description,
-                &comment.text,
-            );
-        }
-        for lyrics in tag.lyrics() {
-            localized(
-                &mut fields,
-                "lyrics",
-                &lyrics.lang,
-                &lyrics.description,
-                &lyrics.text,
-            );
-        }
-        for text in tag.extended_texts() {
-            let key = text.description.to_lowercase();
-            if !key.is_empty() && !fields.contains_key(&key) {
-                fields
-                    .entry(format!("txxx:{key}"))
-                    .or_insert_with(|| text.value.clone());
-            }
-        }
-        for (key, value) in fields {
+        for (key, value) in crate::id3_metadata::text_fields(&tag) {
             self.tags.entry(key).or_insert(value);
         }
 
@@ -354,35 +321,6 @@ impl Metadata {
             artwork_file,
             _directory: directory,
         })
-    }
-}
-
-fn localized(
-    fields: &mut BTreeMap<String, String>,
-    field: &str,
-    language: &str,
-    description: &str,
-    value: &str,
-) {
-    if value.is_empty() {
-        return;
-    }
-    let language = language.to_ascii_lowercase();
-    if description.is_empty() && matches!(language.as_str(), "eng" | "und" | "xxx" | "\0\0\0" | "")
-    {
-        // Prefer a defined English value to an undefined language.
-        if language == "eng" {
-            fields.insert(field.into(), value.into());
-        } else {
-            fields.entry(field.into()).or_insert_with(|| value.into());
-        }
-    } else {
-        let key = if description.is_empty() {
-            format!("{field}-{language}")
-        } else {
-            format!("{field}-{language}:{description}")
-        };
-        fields.entry(key).or_insert_with(|| value.into());
     }
 }
 

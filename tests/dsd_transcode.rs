@@ -534,6 +534,10 @@ fn sync_conversion_uses_the_same_dff_metadata_as_probe_and_artwork_extraction() 
         assert_eq!(inspected["tags"]["txxx:mastering"], "Edition A");
         assert!(inspected["tags"]["comment-eng"].is_null());
         assert!(inspected["tags"]["lyrics-eng"].is_null());
+        assert!(inspected["container_tags"]["comment-eng"].is_string());
+        assert_eq!(inspected["chapters"][0]["title"], "First chapter");
+        assert_eq!(inspected["chapters"][0]["end_secs"], 0.15);
+
         assert_eq!(inspected["has_chapters"], true);
 
         for (codec, container) in [("flac", "flac"), ("alac", "m4a"), ("mp3", "mp3")] {
@@ -595,5 +599,181 @@ fn sync_conversion_uses_the_same_dff_metadata_as_probe_and_artwork_extraction() 
         assert_eq!(fallback["tags"]["title"], "BBT fixture");
         assert_eq!(fallback["duration_secs"], 0.2);
         assert_eq!(fs::read(input).unwrap(), original);
+    }
+}
+
+fn public_dsd_inspection(
+    tools: &Toolchain,
+    path: &Path,
+    layout: Option<&str>,
+    channels: u8,
+) -> Value {
+    let probe: Value = serde_json::from_slice(&success(
+        tools
+            .bbt()
+            .args(["probe", "--json"])
+            .arg(path)
+            .output()
+            .unwrap(),
+    ))
+    .unwrap();
+    let inspect: Value = serde_json::from_slice(&success(
+        tools.bbt().arg("inspect-audio").arg(path).output().unwrap(),
+    ))
+    .unwrap();
+    assert_eq!(probe["audio_streams"].as_array().unwrap().len(), 1);
+    assert_eq!(probe["audio_streams"], inspect["audio_streams"]);
+    assert_eq!(probe["dsd"], inspect["summary"]["dsd"]);
+    let stream = &probe["audio_streams"][0];
+    for facts in [&probe, stream, &probe["dsd"]] {
+        assert_eq!(
+            facts.get("channel_layout"),
+            Some(&serde_json::json!(layout))
+        );
+    }
+    for facts in [&probe, stream] {
+        assert_eq!(facts["channels"], channels);
+        assert_eq!(
+            facts["channel_layout_status"],
+            if layout.is_some() { "known" } else { "unknown" }
+        );
+        assert!(facts.get("sample_rate_hz").unwrap().is_null());
+        assert!(facts.get("bits_per_sample").unwrap().is_null());
+    }
+    assert_eq!(stream["dsd"], probe["dsd"]);
+    assert_eq!(stream["duration_secs"], probe["duration_secs"]);
+    assert_eq!(probe["dsd"]["sample_rate_hz"], 2_822_400);
+    probe
+}
+
+#[test]
+fn inspection_serializes_declared_dsd_layouts_and_preserves_unresolved_speakers() {
+    let Some(tools) = Toolchain::media() else {
+        return;
+    };
+    let demuxers = success(
+        tools
+            .ffprobe()
+            .args(["-hide_banner", "-demuxers"])
+            .output()
+            .unwrap(),
+    );
+    for demuxer in ["dsf", "iff"] {
+        if !String::from_utf8_lossy(&demuxers)
+            .split_whitespace()
+            .any(|word| word == demuxer)
+        {
+            assert!(!tools.strict, "distribution is missing {demuxer}");
+            eprintln!("[bbt-tests] SKIP DSD inspection: ffprobe is missing {demuxer}");
+            return;
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let dsf = dir.path().join("fixture.dsf");
+    let mut bytes = dsd_silence_dsf(2_822_400, true);
+    for (channel_type, layout) in [(2_u32, Some("stereo")), (0, None)] {
+        bytes[48..52].copy_from_slice(&channel_type.to_le_bytes());
+        fs::write(&dsf, &bytes).unwrap();
+        let facts = public_dsd_inspection(&tools, &dsf, layout, 2);
+        assert_eq!(facts["dsd"]["channel_type"], channel_type);
+        assert!(facts["dsd"].get("channel_ids").is_none());
+    }
+
+    let dff = dir.path().join("fixture.dff");
+    for (dst, compression) in [(false, "raw"), (true, "dst")] {
+        fs::write(&dff, dsdiff(2_822_400, dst, false)).unwrap();
+        let facts = public_dsd_inspection(&tools, &dff, Some("stereo"), 2);
+        assert_eq!(facts["dsd"]["compression"], compression);
+        assert_eq!(
+            facts["dsd"]["channel_ids"],
+            serde_json::json!(["SLFT", "SRGT"])
+        );
+        assert_eq!(facts["dsd"].get("loudspeaker_config"), None);
+        assert_eq!(
+            facts["audio_streams"][0]["bit_rate_bps"].as_u64(),
+            (!dst).then_some(5_644_800)
+        );
+    }
+
+    let mut surround = dsdiff(2_822_400, false, true);
+    fs::write(&dff, &surround).unwrap();
+    let facts = public_dsd_inspection(&tools, &dff, Some("5.1(side)"), 6);
+    assert_eq!(
+        facts["dsd"]["channel_ids"],
+        serde_json::json!(["MLFT", "MRGT", "C   ", "LFE ", "LS  ", "RS  "])
+    );
+    let index = surround
+        .windows(4)
+        .position(|bytes| bytes == b"LS  ")
+        .unwrap();
+    surround[index..index + 8].copy_from_slice(b"RS  LS  ");
+    fs::write(&dff, &surround).unwrap();
+    let facts = public_dsd_inspection(&tools, &dff, None, 6);
+    assert_eq!(facts["dsd"]["channel_ids"][4], "RS  ");
+
+    let lsco = iff_chunk(b"LSCO", &4u16.to_be_bytes());
+    let conflicting = dsdiff_with_id3(2_822_400, false, false, &lsco, &[]);
+    fs::write(&dff, conflicting).unwrap();
+    let facts = public_dsd_inspection(&tools, &dff, None, 2);
+    assert_eq!(facts["dsd"]["loudspeaker_config"], 4);
+    assert_eq!(facts["duration_secs"], 0.2);
+}
+
+#[test]
+#[ignore = "requires the locally authorized Genesis SACD extractions"]
+fn genesis_dsf_extractions_match_container_channel_types() {
+    use std::io::Read;
+    use std::path::PathBuf;
+
+    let tools = Toolchain::media().expect("Genesis regression requires the selected toolchain");
+    let root =
+        PathBuf::from(std::env::var_os("BBT_GENESIS_DSF_ROOT").expect("set BBT_GENESIS_DSF_ROOT"));
+    for (directory, channel_type, layout, channels) in [
+        ("2ch/Genesis/Stereo", 2, "stereo", 2),
+        ("5.1ch/Genesis/6ch", 7, "5.1", 6),
+    ] {
+        let mut count = 0;
+        for entry in fs::read_dir(root.join(directory)).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|extension| extension.to_str()) != Some("dsf") {
+                continue;
+            }
+            let mut header = [0; 60];
+            fs::File::open(&path)
+                .unwrap()
+                .read_exact(&mut header)
+                .unwrap();
+            let field = |offset| u32::from_le_bytes(header[offset..offset + 4].try_into().unwrap());
+            assert_eq!(&header[28..32], b"fmt ");
+            assert_eq!(field(48), channel_type);
+            assert_eq!(field(52), u32::from(channels));
+            assert_eq!(field(56), 2_822_400);
+            let direct: Value = serde_json::from_slice(&success(
+                tools
+                    .ffprobe()
+                    .args([
+                        "-v",
+                        "error",
+                        "-nofind_stream_info",
+                        "-select_streams",
+                        "a:0",
+                        "-show_entries",
+                        "stream=channels,channel_layout",
+                        "-of",
+                        "json",
+                    ])
+                    .arg(&path)
+                    .output()
+                    .unwrap(),
+            ))
+            .unwrap();
+            assert_eq!(direct["streams"][0]["channel_layout"], layout);
+            assert_eq!(direct["streams"][0]["channels"], channels);
+            let facts = public_dsd_inspection(&tools, &path, Some(layout), channels);
+            assert_eq!(facts["dsd"]["channel_type"], channel_type);
+            assert_eq!(facts["tags"]["artist"], "Genesis");
+            count += 1;
+        }
+        assert_eq!(count, 9, "{directory}");
     }
 }

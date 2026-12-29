@@ -145,6 +145,30 @@ fn preserve_opt_in_copies_tracks_and_chapters_and_verifies_them() {
         inspect(&tools, &source)["streams"][0]["color_transfer"],
         "smpte2084"
     );
+    // A mislabeled Matroska file still has a video track and auxiliary streams.
+    let mislabeled = work.path().join("source.flac");
+    fs::copy(&source, &mislabeled).unwrap();
+    let public: Value = serde_json::from_slice(
+        &succeeded(
+            tools
+                .bbt()
+                .args(["probe", "--json"])
+                .arg(&mislabeled)
+                .output()
+                .unwrap(),
+        )
+        .stdout,
+    )
+    .unwrap();
+    assert_eq!(public["media_type"], "video");
+    assert_eq!(public["video_streams"][0]["color_transfer"], "smpte2084");
+    assert_eq!(public["audio_streams"][0]["tags"]["language"], "eng");
+    assert_eq!(public["audio_streams"][1]["index"], 2);
+    assert_eq!(public["audio_streams"][1]["tags"]["language"], "fra");
+    assert_eq!(public["other_streams"][0]["kind"], "subtitle");
+    assert_eq!(public["other_streams"][0]["tags"]["language"], "eng");
+    assert_eq!(public["chapters"][1]["title"], "Second");
+    assert_eq!(public["chapters"][1]["start_secs"], 0.5);
     let output = work.path().join("out.mkv");
     let manifest = work.path().join("manifest.json");
 

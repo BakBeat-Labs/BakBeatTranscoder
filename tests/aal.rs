@@ -6,6 +6,8 @@
 
 mod common;
 
+use std::fs;
+
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
@@ -137,6 +139,32 @@ fn all_profiles_round_trip_bit_exactly() {
         assert_eq!(facts["sample_rate_hz"], 44_100);
         assert_eq!(facts["bits_per_sample"], 16);
         assert_eq!(facts["n_frames"], expected.len() / 4);
+
+        assert_eq!(facts["channel_layout"], "stereo");
+        let stream = &facts["audio_streams"][0];
+        assert_eq!(stream["profile"], profile);
+        assert_eq!(stream["index"], 0);
+        assert_eq!(stream["channel_layout"], "stereo");
+        assert_eq!(stream["duration_secs"], facts["duration_secs"]);
+        assert_eq!(
+            stream["audio_bitrates"]["nominal_core"],
+            facts["audio_bitrates"]["nominal_core"]
+        );
+
+        if profile == "aal3-132" {
+            // EA3 permits an ID3-style tag before the unchanged audio header.
+            let mut tag = id3::Tag::new();
+            id3::TagLike::set_title(&mut tag, "AAL inspection fixture");
+            let mut bytes = Vec::new();
+            tag.write_to(&mut bytes, id3::Version::Id3v23).unwrap();
+            bytes[..3].copy_from_slice(b"ea3");
+            bytes.extend(fs::read(&aal).unwrap());
+            let tagged = dir.path().join("tagged.oma");
+            fs::write(&tagged, bytes).unwrap();
+            let facts = probe(&tools, &tagged);
+            assert_eq!(facts["codec"], "aal3");
+            assert_eq!(facts["tags"]["title"], "AAL inspection fixture");
+        }
 
         let wav = dir.path().join(format!("{profile}.wav"));
         succeed(transcode(&tools, &aal, &wav, &["--codec", "wav"]));

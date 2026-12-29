@@ -21,7 +21,7 @@ use crate::gapless;
 use crate::graph::{
     EncodeParams, ExecutionGraph, ExecutionNode, GaplessTrim, MediaType, SourceFingerprint,
 };
-use crate::probe::{inspect_media, AudioInfo, MediaInfo};
+use crate::probe::{probe_media_with_dsd, AudioInfo, MediaInfo};
 use crate::spec::TranscodeSpec;
 
 /// A planned job before adapter assignment. Holds resolved params but no adapter yet.
@@ -70,7 +70,7 @@ pub fn build_plan(
 
     for (idx, input_path) in inputs.iter().enumerate() {
         let probe_start = std::time::Instant::now();
-        let source_info = inspect_media(input_path)?;
+        let source_info = probe_media_with_dsd(input_path, true)?;
         if !spec.preserve_streams {
             on_probed(
                 idx + 1,
@@ -609,6 +609,10 @@ mod tests {
             sample_rate_hz: Some(44100),
             channels: Some(2),
             bits_per_sample: None,
+            channel_layout: None,
+            channel_layout_status: Default::default(),
+            audio_streams: Vec::new(),
+            details: Default::default(),
             dsd: None,
             duration_secs: None,
             n_frames,
@@ -684,6 +688,10 @@ mod tests {
             sample_rate_hz: Some(44100),
             channels: Some(2),
             bits_per_sample: Some(16),
+            channel_layout: None,
+            channel_layout_status: Default::default(),
+            audio_streams: Vec::new(),
+            details: Default::default(),
             dsd: None,
             duration_secs: None,
             n_frames: Some(11408376),

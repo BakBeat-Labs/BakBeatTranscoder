@@ -15,6 +15,7 @@ mod error;
 mod executor;
 mod gapless;
 mod graph;
+mod id3_metadata;
 mod mp4_aac;
 mod planner;
 mod probe;
@@ -612,6 +613,9 @@ fn cmd_probe(args: cli::ProbeArgs, json: bool) -> Result<()> {
             }
             if let Some(ch) = a.channels {
                 println!("channels:    {ch}");
+            }
+            if let Some(layout) = &a.channel_layout {
+                println!("layout:      {layout}");
             }
             if let Some(bps) = a.bits_per_sample {
                 println!("bit depth:   {bps}");

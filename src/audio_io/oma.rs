@@ -60,6 +60,19 @@ pub(super) fn normalize_for_remux(
     Ok(Some((staged, format)))
 }
 
+/// Read optional ID3/EA3 metadata without staging the encoded stream.
+pub(crate) fn inspect_tag(path: &Path) -> Result<Option<Tag>> {
+    let mut source = BufReader::new(File::open(path)?);
+    let Some(header) = read_ea3_header(&mut source) else {
+        return Ok(None);
+    };
+    if !is_unprotected_oma(&header) {
+        return Ok(None);
+    }
+    let tag_bytes = source.stream_position()? - header.len() as u64;
+    read_tag(&mut source, tag_bytes).map(Some)
+}
+
 fn read_tag(source: &mut BufReader<File>, tag_bytes: u64) -> Result<Tag> {
     if tag_bytes == 0 {
         return Ok(Tag::new());

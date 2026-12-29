@@ -340,6 +340,14 @@ fn wav_and_lossless_measurements_are_exact() {
         assert_eq!(facts["sample_rate_hz"], 44100);
         assert_eq!(facts["channels"], 2);
         assert_eq!(facts["bits_per_sample"], bits);
+        assert_eq!(facts["stream_inventory_complete"], true);
+        let stream = &facts["audio_streams"][0];
+        assert_eq!(stream["index"], 0);
+        assert_eq!(stream["bits_per_sample"], bits);
+        assert_eq!(stream["sample_rate_hz"], 44_100);
+        assert_eq!(stream["channel_layout"], "stereo");
+        assert_eq!(stream["channel_layout_status"], "known");
+        assert_eq!(stream["duration_secs"], 2.0);
     }
 
     let wav16 = dir.path().join("wav16.wav");
@@ -381,6 +389,20 @@ fn wav_and_lossless_measurements_are_exact() {
     assert_eq!(six_channel_json["detected_container"], "wav");
     assert_eq!(six_channel_json["channels"], 6);
     assert_eq!(six_channel_json["bits_per_sample"], 24);
+    assert_eq!(six_channel_json["channel_layout"], "5.1");
+    assert_eq!(
+        six_channel_json["audio_streams"][0]["channel_layout"],
+        "5.1"
+    );
+    assert_eq!(six_channel_json["audio_streams"][0]["bits_per_sample"], 24);
+    assert_eq!(
+        wav16_json["audio_streams"][0]["channel_layout_status"],
+        "unknown"
+    );
+    assert_eq!(
+        wav16_json["audio_streams"][0].get("channel_layout"),
+        Some(&Value::Null)
+    );
 }
 
 #[test]
@@ -544,5 +566,10 @@ fn unknown_properties_are_not_fabricated() {
             path.display(),
             facts["bits_per_sample"]
         );
+        assert_eq!(facts["audio_streams"][0]["codec"], facts["codec"]);
+        assert_eq!(facts["audio_streams"][0]["index"], 0);
+        assert_eq!(facts["audio_streams"][0]["channels"], facts["channels"]);
+        assert!(facts["audio_streams"][0]["sample_format"].is_string());
+        assert!(facts.get("dsd").is_none());
     }
 }

@@ -78,7 +78,7 @@ fn direct_video_stream(tools: &Toolchain, path: &Path) -> Value {
             "-select_streams",
             "v:0",
             "-show_entries",
-            "stream=codec_name,profile,level,width,height,pix_fmt,bits_per_raw_sample,r_frame_rate,sample_aspect_ratio,display_aspect_ratio",
+            "stream=codec_name,profile,level,width,height,pix_fmt,bits_per_raw_sample,r_frame_rate,avg_frame_rate,sample_aspect_ratio,display_aspect_ratio",
             "-of",
             "json",
         ])
@@ -296,6 +296,15 @@ fn probe_exposes_measured_video_and_audio_profile_facts() {
     assert_eq!(audio["profile"], "LC");
     assert_eq!(audio["sample_rate_hz"], 44100);
     assert_eq!(audio["channels"], 2);
+    assert_eq!(audio["index"], 1);
+    assert_eq!(audio["channel_layout"], "stereo");
+    assert_eq!(audio["channel_layout_status"], "known");
+    assert_eq!(audio["sample_format"], "fltp");
+    assert!(audio["duration_secs"].as_f64().unwrap() > 0.0);
+    assert_eq!(audio["priming_samples"], 1024);
+    assert_eq!(video["index"], 0);
+    assert_eq!(video["average_frame_rate"], direct["avg_frame_rate"]);
+    assert!(video["disposition"]["default"].as_bool().unwrap());
 }
 
 #[test]

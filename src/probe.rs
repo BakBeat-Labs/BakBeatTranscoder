@@ -59,6 +59,14 @@ pub struct AudioInfo {
     pub codec: String,
     pub sample_rate_hz: Option<u32>,
     pub channels: Option<u8>,
+    #[serde(default)]
+    pub channel_layout: Option<String>,
+    #[serde(default)]
+    pub channel_layout_status: ChannelLayoutStatus,
+    #[serde(default)]
+    pub audio_streams: Vec<AudioStream>,
+    #[serde(flatten)]
+    pub details: InspectionDetails,
     pub bits_per_sample: Option<u32>,
     /// Native one-bit audio facts, present for DSF and DSDIFF inspection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -162,8 +170,17 @@ pub struct DsdInfo {
     /// One-bit samples per channel per second.
     pub sample_rate_hz: u32,
     pub compression: DsdCompression,
-    #[serde(skip)]
+    #[serde(default)]
     pub channel_layout: Option<String>,
+    /// DSF fmt channel type, including unrecognized codes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_type: Option<u32>,
+    /// DSDIFF CHNL identifiers in file order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_ids: Option<Vec<String>>,
+    /// DSDIFF LSCO code, including the unspecified value 65535.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loudspeaker_config: Option<u16>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -187,6 +204,54 @@ pub struct VideoInfo {
     pub duration_secs: Option<f64>,
     pub video_streams: Vec<VideoStream>,
     pub audio_streams: Vec<AudioStream>,
+    #[serde(flatten)]
+    pub details: InspectionDetails,
+    pub tags: BTreeMap<String, String>,
+}
+
+/// Container-level inventory shared by audio and video inspection.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct InspectionDetails {
+    /// False when the stream inventory is limited to native audio facts.
+    #[serde(default)]
+    pub stream_inventory_complete: bool,
+    #[serde(default)]
+    pub container_tags: BTreeMap<String, String>,
+    #[serde(default)]
+    pub artwork: Vec<ArtworkStream>,
+    #[serde(default)]
+    pub chapters: Vec<InspectionChapter>,
+    #[serde(default)]
+    pub other_streams: Vec<OtherStream>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArtworkStream {
+    pub index: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codec: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InspectionChapter {
+    pub start_secs: Option<f64>,
+    pub end_secs: Option<f64>,
+    pub title: Option<String>,
+    #[serde(default)]
+    pub tags: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OtherStream {
+    pub index: Option<u32>,
+    pub kind: Option<String>,
+    pub codec: Option<String>,
+    pub duration_secs: Option<f64>,
+    pub disposition: BTreeMap<String, bool>,
     pub tags: BTreeMap<String, String>,
 }
 
@@ -196,6 +261,14 @@ pub struct VideoInfo {
 /// Unknown values stay `None`; no defaults are invented.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VideoStream {
+    #[serde(default)]
+    pub index: Option<u32>,
+    #[serde(default)]
+    pub duration_secs: Option<f64>,
+    #[serde(default)]
+    pub tags: BTreeMap<String, String>,
+    #[serde(default)]
+    pub disposition: BTreeMap<String, bool>,
     pub codec: String,
     /// Codec profile as reported by ffprobe (for example `High`,
     /// `Constrained Baseline`, or `Simple Profile`). Representation is
@@ -227,20 +300,216 @@ pub struct VideoStream {
     /// Display aspect ratio as reported by ffprobe, e.g. `4:3`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_aspect_ratio: Option<String>,
+    #[serde(default)]
+    pub average_frame_rate: Option<String>,
+    #[serde(default)]
+    pub nominal_frame_rate: Option<String>,
+    #[serde(default)]
+    pub color_range: Option<String>,
+    #[serde(default)]
+    pub color_space: Option<String>,
+    #[serde(default)]
+    pub color_transfer: Option<String>,
+    #[serde(default)]
+    pub color_primaries: Option<String>,
+    #[serde(default)]
+    pub field_order: Option<String>,
+    #[serde(default)]
+    pub rotation_degrees: Option<i32>,
+}
+
+/// Whether inspection obtained speaker identities.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelLayoutStatus {
+    Known,
+    /// The inspected headers or backend did not establish speaker identities.
+    Unknown,
+    /// Speaker layout data was unavailable from the native inventory.
+    #[default]
+    Unavailable,
+}
+
+impl ChannelLayoutStatus {
+    fn inspected(layout: Option<&str>) -> Self {
+        if layout.is_some() {
+            Self::Known
+        } else {
+            Self::Unknown
+        }
+    }
 }
 
 /// A single audio stream within a container.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AudioStream {
+    #[serde(default)]
+    pub index: Option<u32>,
+    #[serde(default)]
+    pub duration_secs: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priming_samples: Option<u64>,
+    /// Total samples on the native track clock when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub n_frames: Option<u64>,
+    #[serde(default)]
+    pub tags: BTreeMap<String, String>,
+    #[serde(default)]
+    pub disposition: BTreeMap<String, bool>,
     pub codec: String,
     /// Audio codec profile as reported by ffprobe (for example AAC `LC`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
     pub sample_rate_hz: Option<u32>,
     pub channels: Option<u8>,
+    #[serde(default)]
+    pub channel_layout: Option<String>,
+    #[serde(default)]
+    pub channel_layout_status: ChannelLayoutStatus,
+    #[serde(default)]
+    pub bits_per_sample: Option<u32>,
+    #[serde(default)]
+    pub sample_format: Option<String>,
+    #[serde(default)]
+    pub bit_rate_bps: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dsd: Option<DsdInfo>,
     pub bitrate_kbps: Option<u32>,
     #[serde(default, skip_serializing_if = "AudioBitrates::is_empty")]
     pub audio_bitrates: AudioBitrates,
+}
+
+impl AudioInfo {
+    fn primary_stream(&self) -> AudioStream {
+        let stream_rate = self.audio_bitrates.encoded_audio;
+        AudioStream {
+            codec: self.codec.clone(),
+            profile: self.profile.clone(),
+            sample_rate_hz: self.sample_rate_hz,
+            channels: self.channels,
+            channel_layout: self.channel_layout.clone(),
+            channel_layout_status: self.channel_layout_status,
+            bits_per_sample: self.bits_per_sample,
+            duration_secs: self.duration_secs,
+            priming_samples: self.priming_samples,
+            n_frames: self.n_frames,
+            dsd: self.dsd.clone(),
+            bit_rate_bps: stream_rate.map(|rate| rate.bps),
+            bitrate_kbps: stream_rate.and_then(|rate| u32::try_from(rate.bps / 1000).ok()),
+            audio_bitrates: AudioBitrates {
+                whole_file_average: None,
+                ..self.audio_bitrates.clone()
+            },
+            ..Default::default()
+        }
+    }
+
+    fn add_native_streams(&mut self, json: &serde_json::Value, streams: &[serde_json::Value]) {
+        let mut audio_streams = collect_audio_streams(streams);
+        let Some(primary) = audio_streams.first_mut() else {
+            return;
+        };
+        if self.codec == primary.codec {
+            self.channel_layout.clone_from(&primary.channel_layout);
+            self.channel_layout_status = primary.channel_layout_status;
+            let native = self.primary_stream();
+            if let Some(native_stream) = self.audio_streams.first() {
+                for (key, value) in &native_stream.tags {
+                    primary
+                        .tags
+                        .entry(key.clone())
+                        .or_insert_with(|| value.clone());
+                }
+            }
+            primary.sample_rate_hz = native.sample_rate_hz.or(primary.sample_rate_hz);
+            primary.channels = native.channels.or(primary.channels);
+            primary.bits_per_sample = native.bits_per_sample.or(primary.bits_per_sample);
+            primary.duration_secs = primary.duration_secs.or(native.duration_secs);
+            primary.n_frames = native.n_frames;
+            primary.profile = native.profile.or_else(|| primary.profile.take());
+            if native.audio_bitrates.encoded_audio.is_some() {
+                primary.audio_bitrates.encoded_audio = native.audio_bitrates.encoded_audio;
+                primary.bit_rate_bps = native.bit_rate_bps;
+                primary.bitrate_kbps = native.bitrate_kbps;
+            }
+            primary.audio_bitrates.uncompressed_audio = native
+                .audio_bitrates
+                .uncompressed_audio
+                .or(primary.audio_bitrates.uncompressed_audio);
+            primary.audio_bitrates.mode =
+                native.audio_bitrates.mode.or(primary.audio_bitrates.mode);
+            self.sample_rate_hz = primary.sample_rate_hz;
+            self.channels = primary.channels;
+            self.profile.clone_from(&primary.profile);
+            self.duration_secs = self.duration_secs.or(primary.duration_secs);
+            self.audio_bitrates.encoded_audio = self
+                .audio_bitrates
+                .encoded_audio
+                .or(primary.audio_bitrates.encoded_audio);
+        }
+        self.details = inspection_details(json, streams, true);
+        self.has_artwork |= !self.details.artwork.is_empty();
+        self.has_chapters |= !self.details.chapters.is_empty();
+        for (key, value) in ffprobe_format_tags(&json["format"]) {
+            self.tags.entry(key).or_insert(value);
+        }
+        for (key, value) in &primary.tags {
+            self.tags
+                .entry(key.to_lowercase())
+                .or_insert_with(|| value.clone());
+        }
+        self.audio_streams = audio_streams;
+    }
+
+    pub(crate) fn finish_inspection(&mut self) {
+        add_mp4_stream_details(
+            &self.path,
+            self.detected_container.as_deref(),
+            &mut self.audio_streams,
+        );
+        if let Some(primary) = self.audio_streams.first_mut() {
+            self.priming_samples = self.priming_samples.or(primary.priming_samples);
+            primary.priming_samples = self.priming_samples;
+        }
+        if self.detected_container.as_deref() == Some("oma") {
+            match crate::audio_io::oma::inspect_tag(&self.path) {
+                Ok(Some(tag)) => {
+                    self.tags.extend(crate::id3_metadata::text_fields(&tag));
+                    self.has_artwork |= tag.pictures().any(|picture| !picture.data.is_empty());
+                    if self.details.chapters.is_empty() {
+                        self.details.chapters =
+                            tag.chapters().map(inspection_id3_chapter).collect();
+                        self.has_chapters |= !self.details.chapters.is_empty();
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(%error, path = ?self.path, "Ignoring unreadable optional OMA metadata")
+                }
+            }
+        }
+        self.add_presence_only_artwork();
+    }
+
+    pub(crate) fn omit_count_only_layout(&mut self) {
+        self.channel_layout = None;
+        self.channel_layout_status = ChannelLayoutStatus::Unknown;
+        for stream in &mut self.audio_streams {
+            stream.channel_layout = None;
+            stream.channel_layout_status = ChannelLayoutStatus::Unknown;
+        }
+    }
+
+    fn add_presence_only_artwork(&mut self) {
+        if self.has_artwork && self.details.artwork.is_empty() {
+            self.details.artwork.push(ArtworkStream {
+                index: None,
+                codec: None,
+                width: None,
+                height: None,
+            });
+        }
+    }
 }
 
 // ── MediaInfo helpers ─────────────────────────────────────────────────────────
@@ -446,7 +715,59 @@ pub fn probe_media(path: &Path) -> Result<MediaInfo> {
 }
 
 pub fn inspect_media(path: &Path) -> Result<MediaInfo> {
-    probe_media_with_dsd(path, true)
+    if let Some(container @ ("dsf" | "dsdiff")) = detect_container(path) {
+        return inspect_dsd_file(path, container, &[]).map(MediaInfo::Audio);
+    }
+    let mut info = probe_media(path).or_else(|error| {
+        // A video container need not have a recognized video extension.
+        match run_ffprobe_json(path) {
+            Ok(json) if has_real_video_stream(&json) => {
+                video_info_with_duration(path, &json).map(MediaInfo::Video)
+            }
+            _ => Err(error),
+        }
+    })?;
+    match &mut info {
+        MediaInfo::Audio(audio) => {
+            let native_only = !audio.details.stream_inventory_complete;
+            if native_only
+                || audio
+                    .details
+                    .other_streams
+                    .iter()
+                    .any(|stream| stream.kind.as_deref() == Some("video"))
+            {
+                if let Ok(json) = run_ffprobe_json(path) {
+                    if has_real_video_stream(&json) {
+                        let mut video = video_info_with_duration(path, &json)?;
+                        add_mp4_stream_details(
+                            path,
+                            video.detected_container.as_deref(),
+                            &mut video.audio_streams,
+                        );
+                        return Ok(MediaInfo::Video(video));
+                    }
+                    if native_only {
+                        if let Ok(streams) = ffprobe_streams(&json) {
+                            audio.add_native_streams(&json, streams);
+                        }
+                    }
+                }
+                if audio.audio_streams.is_empty() {
+                    audio.audio_streams.push(audio.primary_stream());
+                }
+            }
+            audio.finish_inspection();
+        }
+        MediaInfo::Video(video) => {
+            add_mp4_stream_details(
+                path,
+                video.detected_container.as_deref(),
+                &mut video.audio_streams,
+            );
+        }
+    }
+    Ok(info)
 }
 
 pub fn probe_artifact_media(path: &Path, exact_adts_duration: bool) -> Result<MediaInfo> {
@@ -456,36 +777,14 @@ pub fn probe_artifact_media(path: &Path, exact_adts_duration: bool) -> Result<Me
     probe_media(path)
 }
 
-fn probe_media_with_dsd(path: &Path, inspect_dsd: bool) -> Result<MediaInfo> {
+pub(crate) fn probe_media_with_dsd(path: &Path, inspect_dsd: bool) -> Result<MediaInfo> {
     let detected = detect_container(path);
 
     if let Some(container @ ("dsf" | "dsdiff")) = detected {
         if !inspect_dsd {
             return Err(anyhow!("DSD input is unsupported for this operation"));
         }
-        let json = run_ffprobe_json_with_options(
-            path,
-            &["-v", "error", "-nofind_stream_info", "-show_chapters"],
-        )?;
-        let mut audio = parse_ffprobe_dsd(path, container, &json)?;
-        if container == "dsdiff" {
-            let metadata = dsdiff::read(path)
-                .with_context(|| format!("reading DSDIFF metadata in {}", path.display()))?;
-            if audio.duration_secs.is_none() {
-                let bit_rate = audio
-                    .audio_bitrates
-                    .uncompressed_audio
-                    .as_ref()
-                    .map_or(0, |rate| rate.bps);
-                audio.duration_secs = metadata.duration_secs(bit_rate);
-                audio.audio_bitrates.whole_file_average =
-                    ffprobe_file_average(&json["format"], audio.duration_secs);
-            }
-            audio.has_artwork = metadata.picture.is_some();
-            audio.has_chapters = !metadata.chapters.is_empty();
-            audio.tags = metadata.tags;
-        }
-        return Ok(MediaInfo::Audio(audio));
+        return probe_dsd_file(path, container, &[], false).map(MediaInfo::Audio);
     }
 
     if detected == Some("asf") {
@@ -495,7 +794,7 @@ fn probe_media_with_dsd(path: &Path, inspect_dsd: bool) -> Result<MediaInfo> {
     if is_video_extension(path) {
         let json = run_ffprobe_json(path)?;
         if has_real_video_stream(&json) {
-            probe_video_file(path).map(MediaInfo::Video)
+            video_info_with_duration(path, &json).map(MediaInfo::Video)
         } else {
             parse_ffprobe_audio(path, &json).map(MediaInfo::Audio)
         }
@@ -884,7 +1183,7 @@ fn probe_audio_file_native(
         audio_bitrates.uncompressed_audio = sample_throughput(sample_rate_hz, channels, valid_bits);
     }
 
-    Ok(AudioInfo {
+    let mut audio = AudioInfo {
         path: path.to_owned(),
         container,
         detected_container: detected_container.map(str::to_owned),
@@ -892,6 +1191,10 @@ fn probe_audio_file_native(
         sample_rate_hz,
         channels,
         bits_per_sample,
+        channel_layout: None,
+        channel_layout_status: ChannelLayoutStatus::Unavailable,
+        audio_streams: Vec::new(),
+        details: InspectionDetails::default(),
         dsd: None,
         duration_secs,
         n_frames,
@@ -902,19 +1205,58 @@ fn probe_audio_file_native(
         priming_samples,
         has_chapters,
         tags,
-    })
+    };
+    let mut primary = audio.primary_stream();
+    let tracks = probed.format.tracks();
+    if let Some(language) = tracks
+        .iter()
+        .find(|track| track.id == track_index)
+        .and_then(|track| track.language.as_ref())
+    {
+        primary.tags.insert("language".into(), language.clone());
+    }
+    audio.audio_streams.push(primary);
+    for other in tracks.iter().filter(|track| track.id != track_index) {
+        let params = &other.codec_params;
+        let codec = codec_type_to_str(params.codec);
+        if matches!(codec, "unknown" | "null") {
+            continue;
+        }
+        audio.audio_streams.push(AudioStream {
+            codec: codec.to_owned(),
+            sample_rate_hz: params.sample_rate,
+            channels: params
+                .channels
+                .and_then(|channels| u8::try_from(channels.count()).ok()),
+            bits_per_sample: params.bits_per_sample.or(params.bits_per_coded_sample),
+            tags: other
+                .language
+                .iter()
+                .map(|language| ("language".into(), language.clone()))
+                .collect(),
+            ..Default::default()
+        });
+    }
+    Ok(audio)
 }
 
 /// Symphonia has no OMA demuxer, so AAL facts come from BBT's header reader.
-fn aal_audio_info(path: &Path, file_size: u64, file: &aal::AalFile) -> AudioInfo {
+pub(crate) fn aal_audio_info(path: &Path, file_size: u64, file: &aal::AalFile) -> AudioInfo {
     let duration_secs = file.sample_frames as f64 / f64::from(aal::SAMPLE_RATE_HZ);
-    AudioInfo {
+    let mut audio = AudioInfo {
         path: path.to_owned(),
         container: extension_lowercase(path),
         detected_container: Some("oma".to_string()),
         codec: file.profile.codec.to_string(),
         sample_rate_hz: Some(aal::SAMPLE_RATE_HZ),
         channels: Some(aal::CHANNELS),
+        channel_layout: Some("stereo".into()),
+        channel_layout_status: ChannelLayoutStatus::Known,
+        audio_streams: Vec::new(),
+        details: InspectionDetails {
+            stream_inventory_complete: true,
+            ..Default::default()
+        },
         bits_per_sample: Some(aal::BITS_PER_SAMPLE),
         dsd: None,
         duration_secs: Some(duration_secs),
@@ -947,7 +1289,12 @@ fn aal_audio_info(path: &Path, file_size: u64, file: &aal::AalFile) -> AudioInfo
         priming_samples: None,
         has_chapters: false,
         tags: BTreeMap::new(),
-    }
+    };
+    let mut stream = audio.primary_stream();
+    stream.index = Some(0);
+    stream.tags.clone_from(&audio.tags);
+    audio.audio_streams.push(stream);
+    audio
 }
 
 /// Structured audiobook probe for BakBeat copy-vs-create. Not a raw ffprobe dump.
@@ -1035,18 +1382,24 @@ pub fn verify_zero_priming_aac_m4b(path: &Path, sample_rate_hz: u32, channels: u
 
 // ── ffprobe probing (video and explicit ASF/WMA) ─────────────────────────────
 
-/// Probe a video file using ffprobe.
-///
-/// ffprobe ships with FFmpeg. It is called as an external subprocess and its
-/// JSON output is parsed. This preserves the licensing boundary: we call a
-/// binary, we do not link against FFmpeg's libraries.
-pub fn probe_video_file(path: &Path) -> Result<VideoInfo> {
-    if !path.exists() {
-        return Err(anyhow!("file not found: {}", path.display()));
+fn add_mp4_stream_details(path: &Path, container: Option<&str>, streams: &mut [AudioStream]) {
+    if container != Some("mp4") {
+        return;
     }
+    for stream in streams.iter_mut().filter(|stream| stream.codec == "aac") {
+        if let Some(facts) = stream
+            .index
+            .and_then(|index| mp4_aac::inspect_mp4(path, index).ok())
+            .filter(|facts| facts.parsed)
+        {
+            stream.priming_samples = facts.priming_samples;
+            stream.profile = facts.profile.or_else(|| stream.profile.take());
+        }
+    }
+}
 
-    let json = run_ffprobe_json(path)?;
-    let mut info = parse_ffprobe_video(path, &json)?;
+fn video_info_with_duration(path: &Path, json: &serde_json::Value) -> Result<VideoInfo> {
+    let mut info = parse_ffprobe_video(path, json)?;
     if info.duration_secs.is_none() {
         info.duration_secs = ffprobe_video_duration_from_packets(path);
     }
@@ -1196,6 +1549,10 @@ fn parse_ffprobe_video(path: &Path, json: &serde_json::Value) -> Result<VideoInf
         match stream["codec_type"].as_str() {
             Some("video") if !stream_is_attached_pic(stream) => {
                 video_streams.push(VideoStream {
+                    index: ffprobe_index(stream),
+                    duration_secs: ffprobe_duration(stream),
+                    tags: ffprobe_stream_tags(stream),
+                    disposition: ffprobe_disposition(stream),
                     codec: stream["codec_name"]
                         .as_str()
                         .unwrap_or("unknown")
@@ -1210,6 +1567,18 @@ fn parse_ffprobe_video(path: &Path, json: &serde_json::Value) -> Result<VideoInf
                     bit_depth: ffprobe_video_bit_depth(stream),
                     sample_aspect_ratio: ffprobe_optional_ratio(stream, "sample_aspect_ratio"),
                     display_aspect_ratio: ffprobe_optional_ratio(stream, "display_aspect_ratio"),
+                    average_frame_rate: ffprobe_optional_ratio(stream, "avg_frame_rate"),
+                    nominal_frame_rate: ffprobe_optional_ratio(stream, "r_frame_rate"),
+                    color_range: ffprobe_optional_string(stream, "color_range"),
+                    color_space: ffprobe_optional_string(stream, "color_space"),
+                    color_transfer: ffprobe_optional_string(stream, "color_transfer"),
+                    color_primaries: ffprobe_optional_string(stream, "color_primaries"),
+                    field_order: ffprobe_optional_string(stream, "field_order"),
+                    rotation_degrees: stream["side_data_list"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .find_map(|data| i32::try_from(data["rotation"].as_i64()?).ok()),
                 });
             }
             Some("audio") => audio_streams.push(parse_audio_stream(stream)),
@@ -1224,6 +1593,7 @@ fn parse_ffprobe_video(path: &Path, json: &serde_json::Value) -> Result<VideoInf
         duration_secs,
         video_streams,
         audio_streams,
+        details: inspection_details(json, streams, false),
         tags: ffprobe_format_tags(fmt),
     })
 }
@@ -1246,6 +1616,8 @@ pub(crate) fn parse_ffprobe_audio(path: &Path, json: &serde_json::Value) -> Resu
         profile,
         sample_rate_hz,
         channels,
+        channel_layout,
+        channel_layout_status,
         mut audio_bitrates,
         ..
     } = parse_audio_stream(stream);
@@ -1272,6 +1644,10 @@ pub(crate) fn parse_ffprobe_audio(path: &Path, json: &serde_json::Value) -> Resu
         sample_rate_hz,
         channels,
         bits_per_sample: ffprobe_integer_bits(stream),
+        channel_layout,
+        channel_layout_status,
+        audio_streams: collect_audio_streams(streams),
+        details: inspection_details(json, streams, true),
         dsd: None,
         duration_secs,
         n_frames: None,
@@ -1332,6 +1708,114 @@ fn first_audio_stream<'a>(
         .ok_or_else(|| anyhow!("no audio track found in {}", path.display()))
 }
 
+pub(crate) fn inspect_dsd_file(
+    path: &Path,
+    container: &str,
+    options: &[&str],
+) -> Result<AudioInfo> {
+    probe_dsd_file(path, container, options, true)
+}
+
+fn probe_dsd_file(
+    path: &Path,
+    container: &str,
+    options: &[&str],
+    public_details: bool,
+) -> Result<AudioInfo> {
+    let mut options = options.to_vec();
+    options.push("-nofind_stream_info");
+    let json = run_ffprobe_json_with_options(path, &options)?;
+    let mut audio = parse_ffprobe_dsd(path, container, &json)?;
+    if container == "dsdiff" {
+        let metadata = dsdiff::read(path)
+            .with_context(|| format!("reading DSDIFF metadata in {}", path.display()))?;
+        if audio.duration_secs.is_none() {
+            let bit_rate = audio
+                .audio_bitrates
+                .uncompressed_audio
+                .as_ref()
+                .map_or(0, |rate| rate.bps);
+            audio.duration_secs = metadata.duration_secs(bit_rate);
+            audio.audio_bitrates.whole_file_average =
+                ffprobe_file_average(&json["format"], audio.duration_secs);
+        }
+        if public_details {
+            if let Some(dsd) = &mut audio.dsd {
+                dsd.channel_layout = metadata.channel_layout().map(str::to_owned);
+                dsd.channel_ids = (!metadata.channel_ids.is_empty()).then(|| {
+                    metadata
+                        .channel_ids
+                        .iter()
+                        .map(|id| id.iter().map(|&byte| char::from(byte)).collect())
+                        .collect()
+                });
+                dsd.loudspeaker_config = metadata.loudspeaker_config;
+            }
+            audio.channels = u8::try_from(metadata.channel_ids.len())
+                .ok()
+                .filter(|&count| count > 0);
+            let bit_rate = audio
+                .channels
+                .zip(audio.dsd.as_ref())
+                .map_or(0, |(channels, dsd)| {
+                    u64::from(channels) * u64::from(dsd.sample_rate_hz)
+                });
+            audio.duration_secs = metadata.duration_secs(bit_rate).or(audio.duration_secs);
+            audio.audio_bitrates.whole_file_average =
+                ffprobe_file_average(&json["format"], audio.duration_secs);
+            audio.has_artwork |= metadata.picture.is_some();
+            if !metadata.chapters.is_empty() {
+                audio.details.chapters = metadata
+                    .chapters
+                    .iter()
+                    .map(inspection_id3_chapter)
+                    .collect();
+            }
+            audio.has_chapters = !audio.details.chapters.is_empty();
+            audio.tags = metadata.tags;
+        } else {
+            audio.has_artwork = metadata.picture.is_some();
+            audio.has_chapters = !metadata.chapters.is_empty();
+            audio.tags = metadata.tags;
+        }
+    } else if public_details {
+        // The DSF demuxer validates fmt and derives its layout from Channel Type.
+        let mut file = File::open(path)?;
+        file.seek(SeekFrom::Start(48))?;
+        let mut field = [0; 4];
+        file.read_exact(&mut field)?;
+        if let Some(dsd) = &mut audio.dsd {
+            dsd.channel_type = Some(u32::from_le_bytes(field));
+        }
+    }
+    if public_details {
+        let dsd = audio.dsd.as_ref().context("missing DSD stream facts")?;
+        audio.channel_layout.clone_from(&dsd.channel_layout);
+        audio.channel_layout_status =
+            ChannelLayoutStatus::inspected(audio.channel_layout.as_deref());
+        let throughput = sample_throughput(Some(dsd.sample_rate_hz), audio.channels, Some(1));
+        audio.audio_bitrates.uncompressed_audio = throughput;
+        if matches!(dsd.compression, DsdCompression::Raw) {
+            audio.audio_bitrates.encoded_audio = throughput;
+            audio.audio_bitrates.mode = throughput.map(|_| BitrateMode::Constant);
+        }
+        let mut streams = std::mem::take(&mut audio.audio_streams);
+        if let Some(stream) = streams.first_mut() {
+            let primary = audio.primary_stream();
+            *stream = AudioStream {
+                index: stream.index,
+                tags: std::mem::take(&mut stream.tags),
+                disposition: std::mem::take(&mut stream.disposition),
+                sample_format: stream.sample_format.take(),
+                ..primary
+            };
+        }
+        audio.audio_streams = streams;
+        audio.add_presence_only_artwork();
+    }
+    Ok(audio)
+}
+
 fn parse_ffprobe_dsd(path: &Path, container: &str, json: &serde_json::Value) -> Result<AudioInfo> {
     let mut audio = parse_ffprobe_audio(path, json)?;
     let compression = match (
@@ -1380,10 +1864,10 @@ fn parse_ffprobe_dsd(path: &Path, container: &str, json: &serde_json::Value) -> 
     audio.dsd = Some(DsdInfo {
         sample_rate_hz,
         compression,
-        channel_layout: stream["channel_layout"]
-            .as_str()
-            .filter(|layout| !layout.is_empty() && *layout != "unknown")
-            .map(str::to_owned),
+        channel_layout: ffprobe_channel_layout(stream),
+        channel_type: None,
+        channel_ids: None,
+        loudspeaker_config: None,
     });
     Ok(audio)
 }
@@ -1430,9 +1914,14 @@ fn ffprobe_detected_container(fmt: &serde_json::Value) -> Option<String> {
 }
 
 fn ffprobe_duration(fmt: &serde_json::Value) -> Option<f64> {
-    fmt["duration"]
+    ffprobe_time(fmt, "duration").filter(|value| *value >= 0.0)
+}
+
+fn ffprobe_time(fmt: &serde_json::Value, key: &str) -> Option<f64> {
+    fmt[key]
         .as_str()
         .and_then(|value| value.parse::<f64>().ok())
+        .filter(|value| value.is_finite())
 }
 
 fn ffprobe_format_tags(fmt: &serde_json::Value) -> BTreeMap<String, String> {
@@ -1446,15 +1935,119 @@ fn ffprobe_format_tags(fmt: &serde_json::Value) -> BTreeMap<String, String> {
         .unwrap_or_default()
 }
 
+fn ffprobe_index(stream: &serde_json::Value) -> Option<u32> {
+    u32::try_from(stream["index"].as_u64()?).ok()
+}
+
+fn ffprobe_stream_tags(stream: &serde_json::Value) -> BTreeMap<String, String> {
+    stream["tags"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_owned())))
+        .collect()
+}
+
+fn ffprobe_disposition(stream: &serde_json::Value) -> BTreeMap<String, bool> {
+    stream["disposition"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, value)| {
+            let flag = value.as_bool().or_else(|| value.as_u64().map(|n| n != 0))?;
+            Some((key.clone(), flag))
+        })
+        .collect()
+}
+
+fn collect_audio_streams(streams: &[serde_json::Value]) -> Vec<AudioStream> {
+    streams
+        .iter()
+        .filter(|stream| stream["codec_type"] == "audio")
+        .map(parse_audio_stream)
+        .collect()
+}
+
+fn inspection_id3_chapter(chapter: &id3::frame::Chapter) -> InspectionChapter {
+    let title = chapter
+        .frames
+        .iter()
+        .find(|frame| frame.id() == "TIT2")
+        .and_then(|frame| frame.content().text())
+        .map(str::to_owned);
+    InspectionChapter {
+        start_secs: Some(f64::from(chapter.start_time) / 1000.0),
+        end_secs: Some(f64::from(chapter.end_time) / 1000.0),
+        tags: title
+            .iter()
+            .map(|title| ("title".to_owned(), title.clone()))
+            .collect(),
+        title,
+    }
+}
+
+fn inspection_details(
+    json: &serde_json::Value,
+    streams: &[serde_json::Value],
+    include_video: bool,
+) -> InspectionDetails {
+    let artwork = streams
+        .iter()
+        .filter(|stream| stream_is_attached_pic(stream))
+        .map(|stream| ArtworkStream {
+            index: ffprobe_index(stream),
+            codec: ffprobe_optional_string(stream, "codec_name"),
+            width: u32::try_from(stream["width"].as_u64().unwrap_or(0))
+                .ok()
+                .filter(|&n| n > 0),
+            height: u32::try_from(stream["height"].as_u64().unwrap_or(0))
+                .ok()
+                .filter(|&n| n > 0),
+        })
+        .collect();
+    let chapters = json["chapters"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|chapter| InspectionChapter {
+            start_secs: ffprobe_time(chapter, "start_time"),
+            end_secs: ffprobe_time(chapter, "end_time"),
+            title: ffprobe_optional_string(&chapter["tags"], "title"),
+            tags: ffprobe_stream_tags(chapter),
+        })
+        .collect();
+    let other_streams = streams
+        .iter()
+        .filter(|stream| match stream["codec_type"].as_str() {
+            Some("audio") => false,
+            Some("video") => include_video && !stream_is_attached_pic(stream),
+            _ => true,
+        })
+        .map(|stream| OtherStream {
+            index: ffprobe_index(stream),
+            kind: ffprobe_optional_string(stream, "codec_type"),
+            duration_secs: ffprobe_duration(stream),
+            disposition: ffprobe_disposition(stream),
+            codec: ffprobe_optional_string(stream, "codec_name"),
+            tags: ffprobe_stream_tags(stream),
+        })
+        .collect();
+    InspectionDetails {
+        stream_inventory_complete: true,
+        container_tags: ffprobe_stream_tags(&json["format"]),
+        artwork,
+        chapters,
+        other_streams,
+    }
+}
+
 fn parse_audio_stream(stream: &serde_json::Value) -> AudioStream {
     let codec =
         crate::audio_capabilities::codec_id(stream["codec_name"].as_str().unwrap_or("unknown"));
-    let sample_rate_hz = stream["sample_rate"]
-        .as_str()
-        .and_then(|value| value.parse().ok());
-    let channels = stream["channels"]
-        .as_u64()
-        .and_then(|value| u8::try_from(value).ok());
+    let sample_rate_hz = ffprobe_positive_integer(&stream["sample_rate"])
+        .and_then(|value| u32::try_from(value).ok());
+    let channels =
+        ffprobe_positive_integer(&stream["channels"]).and_then(|value| u8::try_from(value).ok());
     let pcm_width = linear_pcm_width(codec);
     let pcm_rate = sample_throughput(sample_rate_hz, channels, pcm_width);
     let valid_bits = if codec.starts_with("pcm_f") {
@@ -1464,7 +2057,20 @@ fn parse_audio_stream(stream: &serde_json::Value) -> AudioStream {
     } else {
         None
     };
+    let channel_layout = ffprobe_channel_layout(stream);
     AudioStream {
+        index: ffprobe_index(stream),
+        duration_secs: ffprobe_duration(stream),
+        priming_samples: None,
+        n_frames: None,
+        tags: ffprobe_stream_tags(stream),
+        disposition: ffprobe_disposition(stream),
+        channel_layout_status: ChannelLayoutStatus::inspected(channel_layout.as_deref()),
+        channel_layout,
+        bits_per_sample: ffprobe_video_bit_depth(stream),
+        sample_format: ffprobe_optional_string(stream, "sample_fmt"),
+        bit_rate_bps: ffprobe_positive_integer(&stream["bit_rate"]),
+        dsd: None,
         codec: codec.to_owned(),
         profile: ffprobe_optional_string(stream, "profile"),
         sample_rate_hz,
@@ -1484,12 +2090,25 @@ fn parse_audio_stream(stream: &serde_json::Value) -> AudioStream {
     }
 }
 
+fn ffprobe_channel_layout(stream: &serde_json::Value) -> Option<String> {
+    ffprobe_optional_string(stream, "channel_layout").filter(|layout| {
+        !layout
+            .strip_suffix(" channels")
+            .or_else(|| layout.strip_suffix(" channel"))
+            .is_some_and(|count| count.parse::<u32>().is_ok())
+    })
+}
+
 /// Return a non-empty ffprobe string field, treating `N/A` as unknown.
 fn ffprobe_optional_string(stream: &serde_json::Value, key: &str) -> Option<String> {
     stream[key]
         .as_str()
         .map(str::trim)
-        .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("N/A"))
+        .filter(|value| {
+            !value.is_empty()
+                && !value.eq_ignore_ascii_case("N/A")
+                && !value.eq_ignore_ascii_case("unknown")
+        })
         .map(str::to_owned)
 }
 
@@ -1794,6 +2413,10 @@ mod tests {
             sample_rate_hz: Some(rate),
             channels: Some(channels),
             bits_per_sample: None,
+            channel_layout: None,
+            channel_layout_status: ChannelLayoutStatus::Unavailable,
+            audio_streams: Vec::new(),
+            details: InspectionDetails::default(),
             dsd: None,
             duration_secs: Some(1.0),
             n_frames: None,

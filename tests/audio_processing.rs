@@ -198,6 +198,18 @@ fn audio_inventory_outputs_and_raw_pcm_remux_round_trip() {
         "--input-channels",
         "2",
     ];
+    let mut inspect_args = vec!["inspect-audio", "samples.raw"];
+    inspect_args.extend(raw_args);
+    let inspected = json(&tools, dir, &inspect_args);
+    assert_eq!(inspected["audio_streams"][0]["channels"], 2);
+    assert_eq!(
+        inspected["audio_streams"][0]["channel_layout_status"],
+        "unknown"
+    );
+    assert_eq!(
+        inspected["audio_streams"][0].get("channel_layout"),
+        Some(&Value::Null)
+    );
     let mut decode_args = vec!["decode", "samples.raw", "raw.wav"];
     decode_args.extend(raw_args);
     bbt(&tools, dir, &decode_args);
@@ -499,6 +511,12 @@ fn transcode_corrects_a_mislabeled_container_and_strips_secondary_audio() {
         "ipod",
         "dual.m4a",
     ]));
+    let facts = json(&tools, dir, &["probe", "--json", "dual.m4a"]);
+    let streams = facts["audio_streams"].as_array().unwrap();
+    assert_eq!(streams.len(), 2);
+    assert_eq!(streams[0]["index"], 0);
+    assert_eq!(streams[1]["index"], 1);
+    assert_eq!(streams[1]["codec"], "alac");
     assert_eq!(
         json(&tools, dir, &["inspect-audio", "dual.m4a"])["audio_streams"]
             .as_array()
@@ -762,6 +780,9 @@ fn aiff_and_zero_priming_aac_keep_cover_bytes_and_tags() {
         }
         bbt(&tools, dir, &args);
         let facts = json(&tools, dir, &["inspect-audio", name]);
+        let public = json(&tools, dir, &["probe", "--json", name]);
+        assert_eq!(public["chapters"], facts["chapters"]);
+        assert_eq!(public["artwork"], facts["artwork"]);
         assert_eq!(facts["summary"]["tags"]["title"], "Book");
         assert_eq!(facts["summary"]["tags"]["artist"], "Author");
         if audio_only {
