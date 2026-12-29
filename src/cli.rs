@@ -60,6 +60,9 @@ pub enum Commands {
     /// Extract embedded cover artwork from a media file.
     ExtractArtwork(ExtractArtworkArgs),
 
+    /// Render a local video thumbnail using an established application policy.
+    Thumbnail(crate::video_thumbnail::ThumbnailArgs),
+
     /// Report the installed audio processing capabilities as versioned JSON.
     Capabilities,
 
@@ -431,6 +434,10 @@ pub struct AudiobookMergeArgs {
 
 #[derive(Args, Debug)]
 pub struct ExtractArtworkArgs {
+    /// Return a successful missing result when the input has no attached cover.
+    #[arg(long)]
+    pub allow_missing: bool,
+
     /// Input media file.
     pub input: PathBuf,
 

@@ -542,7 +542,7 @@ pub fn remux(args: &RemuxArgs, json_output: bool) -> Result<()> {
     publish(&staged, &args.output, json_output)
 }
 
-pub fn extract_artwork(args: &ExtractArtworkArgs) -> Result<()> {
+pub fn extract_artwork(args: &ExtractArtworkArgs, json_output: bool) -> Result<()> {
     let path = local_file(&args.input)?;
     let parent = destination_parent(&args.output)?;
     let temp = tempfile::tempdir_in(parent)?;
@@ -558,10 +558,16 @@ pub fn extract_artwork(args: &ExtractArtworkArgs) -> Result<()> {
             input_code_size: None,
         })?;
         let details = inspect_streams(&path, &options)?;
-        let index = streams(&details)
+        let Some(index) = streams(&details)
             .find(|stream| probe::stream_is_attached_pic(stream))
             .and_then(|stream| stream["index"].as_u64())
-            .context("input has no embedded artwork")?;
+        else {
+            ensure!(args.allow_missing, "input has no embedded artwork");
+            if json_output {
+                println!("{}", json!({"schema_version": 1, "status": "missing"}));
+            }
+            return Ok(());
+        };
         let (_, mut command) = ffmpeg(&options)?;
         input(&mut command, &path, &options);
         command
@@ -591,5 +597,9 @@ pub fn extract_artwork(args: &ExtractArtworkArgs) -> Result<()> {
         );
     }
     fs::rename(&image, &args.output)
-        .with_context(|| format!("writing artwork to {}", args.output.display()))
+        .with_context(|| format!("writing artwork to {}", args.output.display()))?;
+    if json_output && args.allow_missing {
+        println!("{}", json!({"schema_version": 1, "status": "written"}));
+    }
+    Ok(())
 }

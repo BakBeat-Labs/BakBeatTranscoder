@@ -24,6 +24,7 @@ mod resolver;
 mod spec;
 mod verifier;
 mod video_preservation;
+mod video_thumbnail;
 
 use std::path::PathBuf;
 use std::process::{self, Command};
@@ -69,7 +70,8 @@ fn run(cli: Cli) -> Result<()> {
         Commands::Probe(args) => cmd_probe(args, cli.json),
         Commands::AudiobookProbe(args) => cmd_audiobook_probe(args, cli.json),
         Commands::AudiobookMerge(args) => audiobook_merge::run(args, cli.json),
-        Commands::ExtractArtwork(args) => audio_io::extract_artwork(&args),
+        Commands::ExtractArtwork(args) => audio_io::extract_artwork(&args, cli.json),
+        Commands::Thumbnail(args) => video_thumbnail::run(&args, cli.json),
         Commands::Capabilities => {
             println!(
                 "{}",
