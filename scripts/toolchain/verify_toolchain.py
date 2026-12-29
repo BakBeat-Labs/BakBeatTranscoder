@@ -219,6 +219,23 @@ def validate_manifest(manifest: dict) -> dict:
         if not entry.get("license"):
             fail(f"tool {name}: license is missing")
 
+    authenticity = manifest["audio_authenticity"]
+    lossprint = authenticity["lossprint"]
+    validate_source_entry("audio authenticity", "FlacCompagnon PCM", authenticity["flaccompagnon_pcm"])
+    validate_source_entry("audio authenticity", "lossprint", lossprint)
+    validate_source_entry("audio authenticity", "lossprint model", lossprint["model"])
+    if lossprint["distribution"] != "bundled":
+        fail("the distribution must include the pinned lossprint executable")
+    digests = [lossprint["cargo_lock_sha256"], lossprint["model"]["sha256"],
+               lossprint["model"]["notice_sha256"], lossprint["dependency_notices_sha256"]]
+    digests.extend(entry["sha256"] for entry in lossprint["mpl_crates"])
+    for platform in lossprint["platforms"].values():
+        digests.extend([platform["archive_sha256"], platform["executable_sha256"]])
+    digests.extend(entry["sha256"] for entries in lossprint["dependency_notice_overrides"].values()
+                   for entry in entries)
+    if not all(HEX64.fullmatch(digest) for digest in digests):
+        fail("invalid SHA-256 pin in lossprint lock")
+
     platforms = manifest.get("platforms", {})
     if not platforms:
         fail("manifest has no platforms")
@@ -562,12 +579,25 @@ def inspect_ffmpeg(path: Path, manifest: dict, platform_name: str | None, dist_d
         fail(f"ffmpeg -decoders failed: {decoders_result.stderr.strip()}")
     encoders = parse_encoder_decoder_names(encoders_result.stdout)
     decoders = parse_encoder_decoder_names(decoders_result.stdout)
-    missing_encoders = sorted(set(ffmpeg["required_encoders"]) - encoders)
+    audio_authenticity = manifest["audio_authenticity"]
+    required_encoders = set(ffmpeg["required_encoders"]) | set(audio_authenticity["required_ffmpeg_encoders"])
+    missing_encoders = sorted(required_encoders - encoders)
     missing_decoders = sorted(set(ffmpeg["required_decoders"]) - decoders)
     if missing_encoders:
         fail("ffmpeg is missing required encoders: " + ", ".join(missing_encoders))
     if missing_decoders:
         fail("ffmpeg is missing required decoders: " + ", ".join(missing_decoders))
+
+    required_filters = set(audio_authenticity["required_ffmpeg_filters"])
+    filters_result = run([str(path), "-hide_banner", "-filters"])
+    filters = {
+        parts[1] for line in filters_result.stdout.splitlines()
+        if len(parts := line.split()) >= 3 and "->" in parts[2]
+    }
+    if filters_result.returncode != 0:
+        fail(f"ffmpeg -filters failed: {filters_result.stderr.strip()}")
+    if missing_filters := sorted(required_filters - filters):
+        fail("ffmpeg is missing audio authenticity filters: " + ", ".join(missing_filters))
 
     if required_demuxers := ffmpeg.get("required_demuxers"):
         demuxers_result = run([str(path), "-hide_banner", "-demuxers"])
@@ -606,6 +636,7 @@ def inspect_ffmpeg(path: Path, manifest: dict, platform_name: str | None, dist_d
         "license": expected,
         "encoders": len(encoders),
         "decoders": len(decoders),
+        "audio_authenticity_filters": sorted(required_filters),
         "linkage": ffmpeg.get("linkage", "static"),
         "imports": imports,
     }
@@ -735,6 +766,24 @@ def inspect_bbt(
         "path": str(path),
         "sha256": sha256(path),
         "version": version.stdout.strip(),
+        "imports": imports,
+    }
+
+
+def inspect_lossprint(path: Path, manifest: dict, platform_name: str, dist_dir: Path) -> dict:
+    entry = manifest["audio_authenticity"]["lossprint"]
+    pin = entry["platforms"][platform_name]
+    if not path.is_file() or sha256(path) != pin["executable_sha256"]:
+        fail("lossprint executable is missing or differs from the locked upstream image")
+    version = run([str(path.resolve()), "--version"])
+    if version.returncode != 0 or version.stdout.strip() != f'lossprint {entry["version"]}':
+        fail(f"lossprint failed its version check: {version.stderr.strip()}")
+    imports = check_linkage(
+        path, "lossprint", dist_dir=dist_dir, platform_name=platform_name, manifest=manifest,
+    )
+    return {
+        "path": str(path), "version": version.stdout.strip(),
+        "sha256": pin["executable_sha256"], "model_sha256": entry["model"]["sha256"],
         "imports": imports,
     }
 
@@ -895,6 +944,10 @@ def main() -> int:
             )
         if args.bbt:
             report["bbt"] = inspect_bbt(Path(args.bbt), manifest, args.platform, dist_dir)
+            if not args.platform:
+                fail("--platform is required to validate a staged BBT distribution")
+            name = "lossprint.exe" if args.platform == "windows-x86_64" else "lossprint"
+            report["lossprint"] = inspect_lossprint(dist_dir / name, manifest, args.platform, dist_dir)
         if args.bbt_version:
             expected_version = f"bbt {args.bbt_version}"
             actual_version = report.get("bbt", {}).get("version")

@@ -662,10 +662,10 @@ index 04ec5a4..5dd754f 100644
 +        # parsers, bitstream filters and filters used by BBT.
 +        $decoders = $decoders.Replace(",libdav2d", "")
 +        $decoders += ",adpcm_ima_amv,amv,dst"
-+        $encoders += ",aac,pcm_s16le,pcm_s24le,pcm_f32le,libmp3lame,flac,libopus,wmav2,alac,pcm_s16be,pcm_s32le,adpcm_ima_amv,amv,libx264,libx265,mpeg4,mpeg2video,libxvid,mjpeg,libvpx_vp8,libvpx_vp9,vorbis,libaom_av1,libvorbis"
++        $encoders += ",aac,pcm_s16le,pcm_s24le,pcm_f32le,libmp3lame,flac,libopus,wmav2,alac,pcm_s16be,pcm_s32le,pcm_f64le,adpcm_ima_amv,amv,libx264,libx265,mpeg4,mpeg2video,libxvid,mjpeg,libvpx_vp8,libvpx_vp9,vorbis,libaom_av1,libvorbis"
 +        $demuxers += ",asf,ivf,mpegvideo,dsf,iff"
 +        $muxers   += ",avi,mpegts,mpeg1system,mpeg2video,ogg,mp3,flac,asf,aiff,amv,ivf,adts,ipod,image2"
-+        $filters  += ",setparams,atrim,asetpts"
++        $filters  += ",setparams,atrim,asetpts,astats"
 +        $bsfs     += ",filter_units,vp9_superframe,av1_metadata,h264_metadata,hevc_metadata"
 +    }
 +

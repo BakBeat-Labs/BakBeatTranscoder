@@ -1,0 +1,22 @@
+diff --git a/scripts/deps-list.sh b/scripts/deps-list.sh
+--- a/scripts/deps-list.sh
++++ b/scripts/deps-list.sh
+@@ -30,7 +30,7 @@
+   "libvorbis|https://github.com/xiph/vorbis.git|v1.3.7"
+   "libvpx|https://chromium.googlesource.com/webm/libvpx.git|v1.15.2"
+   "libwebp|https://github.com/webmproject/libwebp.git|v1.5.0"
+-  "libxml2|https://gitlab.gnome.org/GNOME/libxml2.git|v2.14.5"
++  "libxml2|https://github.com/GNOME/libxml2.git|v2.14.5"
+   "libzmq|https://github.com/zeromq/libzmq.git|v4.3.5"
+   "openjpeg|https://github.com/uclouvain/openjpeg.git|v2.5.3"
+   "opus|https://github.com/xiph/opus.git|v1.5.2"
+diff --git a/scripts/fetch-source.sh b/scripts/fetch-source.sh
+--- a/scripts/fetch-source.sh
++++ b/scripts/fetch-source.sh
+@@ -81,5 +81,5 @@
+ # Utility and support libs
+ fetch_git "https://github.com/google/snappy.git" "snappy"
+ fetch_git "https://github.com/sekrit-twc/zimg.git" "zimg"
+-fetch_git "https://gitlab.gnome.org/GNOME/libxml2.git" "libxml2"
++fetch_git "https://github.com/GNOME/libxml2.git" "libxml2"
+ fetch_git "https://github.com/zeromq/libzmq.git" "libzmq"

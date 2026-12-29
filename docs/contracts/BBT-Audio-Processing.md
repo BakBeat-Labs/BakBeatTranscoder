@@ -9,6 +9,7 @@ actual binaries. `bbt capabilities` reports what the installation can use.
 | Operation | Public interface | Coverage |
 | --- | --- | --- |
 | Identify files and inspect audio streams | `probe --json`, `inspect-audio` | Container identity, codec and profile, sample rate and format, channels and layout, bit depth, duration, bitrates, tags, chapters, and artwork where present |
+| Standalone authenticity evidence | `analyze-audio` | Independent lossy, padding, and bandwidth findings. See the [authenticity contract](BBT-Audio-Authenticity.md) |
 | Decode to PCM | `decode` | One audio stream to WAV in signed 16-, 24-, or 32-bit PCM or 32- or 64-bit floating-point PCM. Optional sample rate and channel conversion |
 | Encode and transcode | `transcode`, `plan`, `execute`, `verify`, `resume` | MP3, MP2, AAC, Vorbis, Opus, AC-3, E-AC-3, DTS, WMA, SBC, aptX, aptX HD, selected ADPCM and speech codecs, FLAC, ALAC, WavPack, TTA, MLP, TrueHD, PCM, and ATRAC |
 | Demux and mux | `remux` | Stream copy into a compatible registered muxer. Examples include WAV, AIFF, FLAC, Ogg, Matroska, MP4/M4A, ASF, OMA, and raw PCM |

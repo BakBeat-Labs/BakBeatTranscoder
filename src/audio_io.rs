@@ -24,7 +24,7 @@ const RAW_PCM: &[&str] = &[
     "s32be", "s32le", "s8", "u16be", "u16le", "u24be", "u24le", "u32be", "u32le", "u8",
 ];
 
-fn local_file(path: &Path) -> Result<PathBuf> {
+pub(crate) fn local_file(path: &Path) -> Result<PathBuf> {
     ensure!(
         path.is_file(),
         "input is not a local file: {}",

@@ -244,7 +244,7 @@
     },
     {
       "name": "libxml2",
-      "source": "https://gitlab.gnome.org/GNOME/libxml2.git",
+      "source": "https://github.com/GNOME/libxml2.git",
       "ref": "v2.14.5",
       "revision": "74f3154320df8950eceae4951975cc9dfc3a254d",
       "license": "MIT",
@@ -377,7 +377,8 @@
           "patches/ffmpeg-arm-silicon-enable-libaom.patch",
           "patches/ffmpeg-arm-silicon-enable-libx265.patch",
           "patches/ffmpeg-arm-silicon-lame-config-sub.patch",
-          "patches/ffmpeg-arm-silicon-use-deckard-ffmpeg.patch"
+          "patches/ffmpeg-arm-silicon-use-deckard-ffmpeg.patch",
+          "patches/ffmpeg-arm-silicon-use-gnome-libxml2-mirror.patch"
         ],
         "ref": "add-libxvid"
       },
@@ -463,12 +464,12 @@
           "--enable-protocol=file,pipe",
           "--enable-decoder=h264,hevc,vvc,vp8,vp9,av1,libdav1d,prores,prores_raw,apv,bitpacked,dnxhd,mjpeg,mpeg4,mpeg2video,vc1,wmv1,wmv2,wmv3,flv,vp6,vp6f,vp6a,flashsv,flashsv2,gif,apng,png,exr,dpx,tiff,targa,webp,bmp,ppm,rawvideo,v210,ffv1,cfhd,hap,utvideo,jpeg2000,aac,aac_latm,mp3,mp2,opus,vorbis,flac,alac,wavpack,dsd_lsbf,dsd_msbf,dsd_lsbf_planar,dsd_msbf_planar,ac3,eac3,dca,truehd,mlp,nellymoser,adpcm_swf,wmav1,wmav2,wmapro,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,pcm_f64le,pcm_u8,subrip,srt,ass,ssa,webvtt,movtext,dvdsub,pgssub,text,adpcm_ima_amv,amv,dst",
           "--enable-hwaccel=h264_d3d11va,h264_d3d11va2,h264_d3d12va,h264_dxva2,hevc_d3d11va,hevc_d3d11va2,hevc_d3d12va,hevc_dxva2,vp9_d3d11va,vp9_d3d11va2,vp9_d3d12va,vp9_dxva2,av1_d3d11va,av1_d3d11va2,av1_d3d12va,av1_dxva2,mpeg2_d3d11va,mpeg2_d3d11va2,mpeg2_d3d12va,mpeg2_dxva2,vc1_d3d11va,vc1_d3d11va2,vc1_d3d12va,vc1_dxva2,wmv3_d3d11va,wmv3_d3d11va2,wmv3_d3d12va,wmv3_dxva2",
-          "--enable-encoder=h264_mf,hevc_mf,aac_mf,opus,gif,prores_ks,prores_aw,dnxhd,v210,png,exr,dpx,ljpeg,mjpeg,ffv1,utvideo,jpeg2000,cfhd,hap,flac,alac,rawvideo,pcm_s16le,movtext,aac,pcm_s16le,pcm_s24le,pcm_f32le,libmp3lame,flac,libopus,wmav2,alac,pcm_s16be,pcm_s32le,adpcm_ima_amv,amv,libx264,libx265,mpeg4,mpeg2video,libxvid,mjpeg,libvpx_vp8,libvpx_vp9,vorbis,libaom_av1,libvorbis",
+          "--enable-encoder=h264_mf,hevc_mf,aac_mf,opus,gif,prores_ks,prores_aw,dnxhd,v210,png,exr,dpx,ljpeg,mjpeg,ffv1,utvideo,jpeg2000,cfhd,hap,flac,alac,rawvideo,pcm_s16le,movtext,aac,pcm_s16le,pcm_s24le,pcm_f32le,libmp3lame,flac,libopus,wmav2,alac,pcm_s16be,pcm_s32le,pcm_f64le,adpcm_ima_amv,amv,libx264,libx265,mpeg4,mpeg2video,libxvid,mjpeg,libvpx_vp8,libvpx_vp9,vorbis,libaom_av1,libvorbis",
           "--enable-demuxer=mov,matroska,avi,asf,flv,mpegts,mpegps,mxf,ogg,wav,flac,mp3,aac,aiff,dsf,iff,wv,gif,image2,image2pipe,rawvideo,srt,ass,webvtt,apng,webp,png_pipe,exr_pipe,dpx_pipe,tiff_pipe,jpeg_pipe,bmp_pipe,ppm_pipe,image_j2k_pipe,concat,vvc,apv,bitpacked,av2,ivf,asf,ivf,mpegvideo,dsf,iff",
           "--enable-muxer=mp4,mov,ipod,matroska,webm,avi,ogg,opus,adts,gif,flac,image2,rawvideo,wav,null,ivf,avi,mpegts,mpeg1system,mpeg2video,ogg,mp3,flac,asf,aiff,amv,ivf,adts,ipod,image2",
           "--enable-parser=h264,hevc,vvc,vp8,vp9,av1,prores_raw,apv,mpeg4video,mpegvideo,vc1,aac,aac_latm,mpegaudio,opus,vorbis,flac,ac3,dca,mjpeg,png,webp,bmp,gif,jpeg2000",
           "--enable-bsf=h264_mp4toannexb,hevc_mp4toannexb,aac_adtstoasc,av1_frame_split,av1_frame_merge,extract_extradata,filter_units,vp9_superframe,av1_metadata,h264_metadata,hevc_metadata",
-          "--enable-filter=scale,fps,trim,setpts,split,palettegen,paletteuse,format,aformat,anull,null,buffer,buffersink,abuffer,abuffersink,crop,aresample,setparams,atrim,asetpts",
+          "--enable-filter=scale,fps,trim,setpts,split,palettegen,paletteuse,format,aformat,anull,null,buffer,buffersink,abuffer,abuffersink,crop,aresample,setparams,atrim,asetpts,astats",
           "--enable-gpl",
           "--enable-demuxer=ffmetadata",
           "--enable-version3",
@@ -632,5 +633,135 @@
     "license_text": "LICENSE",
     "lockfile": "Cargo.lock",
     "notice_source": "cargo metadata --locked --format-version 1"
+  },
+  "audio_authenticity": {
+    "required_ffmpeg_filters": [
+      "astats"
+    ],
+    "required_ffmpeg_encoders": [
+      "pcm_s16le",
+      "pcm_s24le",
+      "pcm_s32le",
+      "pcm_f32le",
+      "pcm_f64le"
+    ],
+    "lossprint": {
+      "source": "https://github.com/maxdjohnson/lossprint.git",
+      "revision": "28b72da94e596f81a0155797c32af11c6e0bfa17",
+      "version": "1.1.0",
+      "license": "MIT",
+      "distribution": "bundled",
+      "dependency_notices": "toolchain/lossprint-notices.json",
+      "dependency_notices_sha256": "ec985eeb5ac5a7038a0f2e61f3aeca0055fcbeed4985887f086bd0c185d051ca",
+      "cargo_lock_sha256": "16f15838f36ff3b6218cf3584083e5da3457c645172012a0baf5b62397a4e8e2",
+      "model": {
+        "version": "1.0",
+        "source": "https://huggingface.co/maxdj/lossprint/resolve/29bd6198fb588e7a5528fa6bb2b8762324b2f6a5/model.onnx",
+        "revision": "29bd6198fb588e7a5528fa6bb2b8762324b2f6a5",
+        "sha256": "ca86c67b4035485a9c1a3b3120b4a555cb7af87b4dd28837c46b297f82c48e7d",
+        "license": "MIT",
+        "notice_source": "https://huggingface.co/maxdj/lossprint/blob/29bd6198fb588e7a5528fa6bb2b8762324b2f6a5/README.md",
+        "notice_sha256": "d2a61888ff994f77f616655dbf324377a02bd7a97241acdc30de67dd9a8bd751"
+      },
+      "dependency_notice_overrides": {
+        "nom-language@0.1.0": [
+          {
+            "source": "https://raw.githubusercontent.com/rust-bakery/nom/2cec1b3e4c9ccac62c902d60c00de6d1549ccbe1/LICENSE",
+            "sha256": "4dbda04344456f09a7a588140455413a9ac59b6b26a1ef7cdf9c800c012d87f0"
+          }
+        ],
+        "tract-extra@0.23.4": [
+          {
+            "source": "https://raw.githubusercontent.com/snipsco/tract/2dd536931fb878d691ffcd1526ec9ff92f0c1ed6/LICENSE-MIT",
+            "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+          },
+          {
+            "source": "https://raw.githubusercontent.com/snipsco/tract/2dd536931fb878d691ffcd1526ec9ff92f0c1ed6/LICENSE-APACHE",
+            "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+          }
+        ],
+        "tract-transformers@0.23.4": [
+          {
+            "source": "https://raw.githubusercontent.com/snipsco/tract/2dd536931fb878d691ffcd1526ec9ff92f0c1ed6/LICENSE-MIT",
+            "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+          },
+          {
+            "source": "https://raw.githubusercontent.com/snipsco/tract/2dd536931fb878d691ffcd1526ec9ff92f0c1ed6/LICENSE-APACHE",
+            "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+          }
+        ]
+      },
+      "platforms": {
+        "macos-arm64": {
+          "archive": "https://github.com/maxdjohnson/lossprint/releases/download/v1.1/lossprint-v1.1-aarch64-apple-darwin.tar.gz",
+          "archive_sha256": "628e706874f7a14e923f8b8c65f9cf0078eb1d98f96b2558987a4d45ee4fd7ff",
+          "executable_sha256": "e9f93bd2617e3292940f26d485d5f095d7d511c9c52f76d6e6904705d4e2542c",
+          "archive_member": "lossprint-aarch64-apple-darwin/lossprint"
+        },
+        "windows-x86_64": {
+          "archive": "https://github.com/maxdjohnson/lossprint/releases/download/v1.1/lossprint-v1.1-x86_64-pc-windows-msvc.zip",
+          "archive_sha256": "b527590709d939cdf8ae2ab0c9d195ccc2572a24266216e6c4eb4935feed9565",
+          "executable_sha256": "9fc19fb3bacb06d80919bd64cea5cdf2b70c6311857110a21d937895882b3e70",
+          "archive_member": "lossprint-x86_64-pc-windows-msvc/lossprint.exe"
+        },
+        "linux-x86_64": {
+          "archive": "https://github.com/maxdjohnson/lossprint/releases/download/v1.1/lossprint-v1.1-x86_64-unknown-linux-gnu.tar.gz",
+          "archive_sha256": "7111af755c74be04400386047afb9e5e7b386d87f6de3f9c906992e34d96eba7",
+          "executable_sha256": "2d2d366233646e7ae31fc063119fae876587d6f960a3454e347ff71efab0cb30",
+          "runtime": "glibc >= 2.35",
+          "archive_member": "lossprint-x86_64-unknown-linux-gnu/lossprint"
+        }
+      },
+      "mpl_crates": [
+        {
+          "name": "dyn-eq",
+          "version": "0.1.3",
+          "sha256": "5c2d035d21af5cde1a6f5c7b444a5bf963520a9f142e5d06931178433d7d5388"
+        },
+        {
+          "name": "symphonia",
+          "version": "0.6.1",
+          "sha256": "a7edef6a96b696d4e0cab5ee9ebb7ca155ed95f30a6b45bbb8b97d2727f02424"
+        },
+        {
+          "name": "symphonia-bundle-flac",
+          "version": "0.6.1",
+          "sha256": "6405d5c34ff6f8f7ca08a4101efe66d21e180f7322ef9359900a0e55698a7892"
+        },
+        {
+          "name": "symphonia-codec-pcm",
+          "version": "0.6.1",
+          "sha256": "e04ba75686acbe43542fdd374571195f0530c0b7785ca25cc6840e9c6c4b6eea"
+        },
+        {
+          "name": "symphonia-common",
+          "version": "0.6.1",
+          "sha256": "2acc3fcc18ec9b8cdd48614e259c4cf0d27b71d41e5d9b120b42c5adab12d7c4"
+        },
+        {
+          "name": "symphonia-core",
+          "version": "0.6.1",
+          "sha256": "01c412864d599d4750d0c3d684d7e093ec05e5309681ef5252cc1096a437f6e0"
+        },
+        {
+          "name": "symphonia-format-riff",
+          "version": "0.6.1",
+          "sha256": "1ff70929083a8c1a5f6cd7c904b6071c7914ad04739b510c2f7239dfc9b7dabe"
+        },
+        {
+          "name": "symphonia-metadata",
+          "version": "0.6.1",
+          "sha256": "83713a97705d77bdef7cdbc0768fd6e5a54e4cd7e48d60a806ae85639e2c87c6"
+        }
+      ]
+    },
+    "flaccompagnon_pcm": {
+      "source": "https://github.com/craft-and-code/FlacCompagnon.git",
+      "revision": "712e4ade41abb015571518daa4e99d0c9b9dc494",
+      "license": "MPL-2.0",
+      "source_path": "src/audio_authenticity/flaccompagnon",
+      "distribution": "compiled_into_bbt",
+      "rustfft": "6.4.1"
+    }
   }
 }

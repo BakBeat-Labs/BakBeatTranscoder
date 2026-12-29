@@ -173,6 +173,9 @@ Each unit cache key (`<unit>-dist/.bbt-build-key`) is a SHA-256 over:
   portion of `scripts/toolchain/build_aal.py`.
 - `bbt`: `Cargo.lock`, `Cargo.toml`, the combined contents of `src/**`, and the
   platform-effective portion of `scripts/toolchain/build_bbt.sh`.
+- `lossprint`: the host platform's pinned upstream executable/archive hashes
+  and `scripts/toolchain/stage_lossprint.py`. Full builds install the offline
+  engine and embedded model next to BBT.
 - `netmd` (Windows only): the locked `tools.libwdi` entry, the NetMD build
   script, and the driver helper source.
 
@@ -266,6 +269,7 @@ The smoke check clears BBT environment overrides and validates:
 - 24-bit to 16-bit FLAC preparation;
 - ATRAC3plus encoding through `bbt` and the bundled `atracdenc` (OMA output);
 - H.264/AAC MP4 video transcoding through `bbt`;
+- standalone exact padding evidence and bundled lossprint inference on a 16-bit fixture stored in 24-bit FLAC;
 - a bit-exact AAL encode/decode round trip;
 - measured manifest properties;
 - standalone artifact verification.

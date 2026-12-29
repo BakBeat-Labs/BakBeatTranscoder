@@ -101,6 +101,30 @@ def resolve_ffmpeg_dependencies(manifest: dict, platform_name: str) -> list[dict
     return manifest.get("ffmpeg_dependencies", [])
 
 
+def fetch_lossprint(entry: dict, sources: Path) -> None:
+    root = sources / "lossprint"
+    run(["git", "clone", "--quiet", "--filter=blob:none", "--no-checkout", entry["source"], str(root)])
+    run(["git", "fetch", "--quiet", "--depth", "1", "origin", entry["revision"]], cwd=root)
+    # Buildable source and licenses. Exclude audio test fixtures.
+    run(["git", "sparse-checkout", "set", "--no-cone", "/Cargo.toml", "/Cargo.lock",
+         "/LICENSE", "/README.md", "/THIRD_PARTY.md", "/build.rs", "/rust-toolchain.toml",
+         "/src/", "/tools/"], cwd=root)
+    run(["git", "checkout", "--quiet", "--detach", "FETCH_HEAD"], cwd=root)
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+    if revision != entry["revision"] or sha256(root / "Cargo.lock") != entry["cargo_lock_sha256"]:
+        raise SystemExit("lossprint source or dependency lock mismatch")
+    model = entry["model"]
+    download(model["source"], root / "model" / "model.onnx", model["sha256"])
+    card_url = model["notice_source"].replace("/blob/", "/resolve/")
+    download(card_url, root / "model" / "README.md", model["notice_sha256"])
+    for crate in entry["mpl_crates"]:
+        name = crate["name"]
+        filename = f'{name}-{crate["version"]}.crate'
+        url = f"https://static.crates.io/crates/{name}/{filename}"
+        download(url, sources / "lossprint-mpl-crates" / filename, crate["sha256"])
+    shutil.rmtree(root / ".git")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--manifest", default="toolchain/toolchain.lock.json")
@@ -126,6 +150,7 @@ def main() -> int:
     sources.mkdir()
 
     try:
+        fetch_lossprint(manifest["audio_authenticity"]["lossprint"], sources)
         entries: list[dict] = [ffmpeg]
         entries.extend(ffmpeg_dependencies)
         entries.extend(manifest.get("tools", {}).values())
@@ -184,6 +209,8 @@ def main() -> int:
             "scripts/build.sh",
             "scripts/toolchain/audio_configure.py",
             "scripts/toolchain/verify_toolchain.py",
+            "scripts/toolchain/stage_lossprint.py",
+            "scripts/toolchain/audit_lossprint.py",
             "scripts/toolchain/fetch_sources.py",
             "scripts/toolchain/generate_compliance.py",
             "scripts/toolchain/build_aal.py",
@@ -241,6 +268,11 @@ def main() -> int:
             f"Platform: {args.platform}",
             "",
             "Git sources are checked out at the exact commits in SOURCE-MANIFEST.json.",
+            "Lossprint uses its source tree, its pinned ONNX model and the included",
+            "MPL dependency sources. Build with cargo build --release --locked --features cli",
+            "in the lossprint directory after making the remaining locked crates available.",
+            "The corrected lossprint notices are generated from the included BBT source.",
+
             "Archive sources retain their original archives and are verified by SHA-256.",
             "Apply the recorded patches, use the recorded FFmpeg configure line, and",
             "build with the BBT toolchain scripts included in this bundle.",

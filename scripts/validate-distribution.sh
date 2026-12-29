@@ -3,7 +3,7 @@
 #
 # Usage: scripts/validate-distribution.sh [dist-dir]
 #
-# The directory must contain bbt, ffmpeg, ffprobe, atracdenc, and atracdenc-aal
+# The directory must contain bbt, ffmpeg, ffprobe, atracdenc, atracdenc-aal, and lossprint
 # beside each other. BBT environment overrides are cleared so executable-relative
 # discovery is exercised.
 
@@ -13,7 +13,7 @@ DIST="${1:-dist}"
 DIST="$(cd "$DIST" && pwd)"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-for tool in bbt ffmpeg ffprobe atracdenc atracdenc-aal; do
+for tool in bbt ffmpeg ffprobe atracdenc atracdenc-aal lossprint; do
     if [[ ! -x "$DIST/$tool" ]]; then
         echo "missing executable: $DIST/$tool" >&2
         exit 1
@@ -21,6 +21,7 @@ for tool in bbt ffmpeg ffprobe atracdenc atracdenc-aal; do
 done
 
 for required in LICENSE THIRD-PARTY-LICENSES SOURCE-OFFER.md GPL-3.0.txt LGPL-2.1.txt LGPL-3.0.txt \
+    BBT-PCM-ANALYSIS-NOTICES.txt notices/lossprint/LICENSE notices/lossprint/THIRD-PARTY-NOTICES.txt \
     notices/AtracDEnc-AAL/THIRD-PARTY-NOTICES.txt; do
     if [[ ! -f "$DIST/$required" ]]; then
         echo "missing compliance file: $DIST/$required" >&2
@@ -54,7 +55,7 @@ import os
 import sys
 
 dist = sys.argv[1]
-for name in ("bbt", "ffmpeg", "ffprobe", "atracdenc", "atracdenc-aal"):
+for name in ("bbt", "ffmpeg", "ffprobe", "atracdenc", "atracdenc-aal", "lossprint"):
     path = os.path.join(dist, name)
     digest = hashlib.sha256(open(path, "rb").read()).hexdigest()
     print(f"{name}: {path}")
@@ -127,6 +128,20 @@ PY
     -sample_fmt s32 -bits_per_raw_sample 24 -c:a flac "$WORK/source.flac"
 "$DIST/ffmpeg" -v error -y -i "$WORK/fixture.wav" \
     -c:a wmav2 -b:a 128k "$WORK/source.wma"
+
+"$DIST/ffmpeg" -v error -y -stream_loop 2 -i "$WORK/fixture.wav" -sample_fmt s32 -bits_per_raw_sample 24 -c:a flac "$WORK/padded.flac"
+"$DIST/bbt" analyze-audio "$WORK/padded.flac" > "$WORK/authenticity.json"
+python3 - "$WORK/authenticity.json" <<'PY_AUDIO'
+import json
+import sys
+
+report = json.load(open(sys.argv[1]))
+assert report["expanded_pcm_bit_depth"]["status"] == "evidence_detected", report
+assert report["expanded_pcm_bit_depth"]["evidence"]["exact_effective_bits"] == 16, report
+assert report["engines"]["lossprint"]["installation"] == "bundled", report
+assert isinstance(report["prior_lossy_encoding"]["evidence"]["transcode_probability"], float), report
+print("standalone PCM padding and bundled lossprint: ok")
+PY_AUDIO
 
 "$DIST/bbt" probe --json "$WORK/source.flac" > "$WORK/flac.json"
 "$DIST/bbt" probe --json "$WORK/source.wma" > "$WORK/wma.json"

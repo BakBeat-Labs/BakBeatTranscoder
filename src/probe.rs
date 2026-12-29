@@ -2218,7 +2218,7 @@ fn linear_pcm_width(codec: &str) -> Option<u32> {
     }
 }
 
-fn ffprobe_integer_bits(stream: &serde_json::Value) -> Option<u32> {
+pub(crate) fn ffprobe_integer_bits(stream: &serde_json::Value) -> Option<u32> {
     let codec = stream["codec_name"].as_str().unwrap_or_default();
     let integer_audio = codec.starts_with("pcm_") || matches!(codec, "flac" | "alac");
     if !integer_audio {

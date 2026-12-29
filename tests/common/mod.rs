@@ -138,7 +138,54 @@ impl Toolchain {
     /// direct inspection, and BBT execution cannot accidentally use different
     /// binaries.
     pub fn bbt(&self) -> Command {
-        let mut command = Command::new(bbt_path());
+        self.configured_bbt(&bbt_path())
+    }
+
+    /// Stage the Cargo-built BBT and the selected distribution's lossprint
+    /// together so the test exercises the normal executable-relative lookup.
+    pub fn with_bundled_lossprint(&self) -> Option<tempfile::TempDir> {
+        let sidecar = self
+            .ffmpeg
+            .with_file_name(format!("lossprint{}", env::consts::EXE_SUFFIX));
+        if !sidecar.is_file() {
+            assert!(
+                !self.strict,
+                "strict validation requires {}",
+                sidecar.display()
+            );
+            return None;
+        }
+        let work = tempfile::tempdir().expect("stage bundled lossprint test");
+        fs::copy(bbt_path(), self.staged_bbt_path(work.path())).expect("copy Cargo-built bbt");
+        fs::copy(&sidecar, work.path().join(sidecar.file_name().unwrap()))
+            .expect("copy staged lossprint");
+        #[cfg(windows)]
+        for dll in ["vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll"] {
+            let source = sidecar.with_file_name(dll);
+            let result = fs::copy(source, work.path().join(dll));
+            if self.strict {
+                result.expect("copy staged MSVC runtime");
+            }
+        }
+        eprintln!(
+            "[bbt-tests] lossprint: {} version={} sha256={}",
+            sidecar.display(),
+            command_text(Command::new(&sidecar).arg("--version")),
+            hash_file(&sidecar).unwrap_or_default()
+        );
+        Some(work)
+    }
+
+    pub fn staged_bbt(&self, directory: &Path) -> Command {
+        self.configured_bbt(&self.staged_bbt_path(directory))
+    }
+
+    fn staged_bbt_path(&self, directory: &Path) -> PathBuf {
+        directory.join(format!("bbt{}", env::consts::EXE_SUFFIX))
+    }
+
+    fn configured_bbt(&self, path: &Path) -> Command {
+        let mut command = Command::new(path);
         command.env("BBT_FFMPEG_PATH", &self.ffmpeg);
         command.env("BBT_FFPROBE_PATH", &self.ffprobe);
         match &self.atracdenc {

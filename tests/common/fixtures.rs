@@ -17,7 +17,7 @@ pub fn write_pcm_wav(
     frames: u32,
     mut sample: impl FnMut(u32) -> i32,
 ) {
-    assert!(matches!(bits, 16 | 24));
+    assert!(matches!(bits, 16 | 24 | 32));
     let channels = u16::from(channels);
     let bytes_per_sample = usize::from(bits / 8);
     let block_align = channels * (bits / 8);

@@ -53,6 +53,11 @@ pub fn find_atracdenc_aal() -> Option<PathBuf> {
     find_tool("atracdenc-aal", "BBT_ATRACDENC_AAL_PATH")
 }
 
+/// Locate the lossprint sidecar installed in the BBT distribution.
+pub fn bundled_lossprint() -> Option<PathBuf> {
+    alongside_bbt("lossprint")
+}
+
 /// Resolved paths for all external tools. Used by `bbt check`.
 pub struct BinaryPaths {
     pub ffmpeg: Option<PathBuf>,

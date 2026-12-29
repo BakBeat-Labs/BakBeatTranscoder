@@ -128,7 +128,7 @@ sign_macos() {
   trap 'rm -rf "${work:-}"' EXIT
   tar -xzf "$ARCHIVE" -C "$work"
 
-  for binary in bbt ffmpeg ffprobe atracdenc atracdenc-aal; do
+  for binary in bbt ffmpeg ffprobe atracdenc atracdenc-aal lossprint; do
     [[ -f "$work/$binary" ]] || { echo "error: $ARCHIVE is missing $binary" >&2; exit 1; }
     codesign --force --options runtime --timestamp --sign "$identity" "$work/$binary"
     codesign --verify --strict --verbose=4 "$work/$binary"
@@ -169,7 +169,7 @@ sign_macos() {
   # Verify from the packaged archive itself.
   local verify; verify="$(mktemp -d)"
   tar -xzf "$ARCHIVE" -C "$verify"
-  for binary in bbt ffmpeg ffprobe atracdenc atracdenc-aal; do
+  for binary in bbt ffmpeg ffprobe atracdenc atracdenc-aal lossprint; do
     codesign --verify --strict --verbose=4 "$verify/$binary"
   done
   rm -rf "$verify"

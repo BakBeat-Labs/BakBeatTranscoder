@@ -369,10 +369,20 @@ print(hashlib.sha256(json.dumps(sub, sort_keys=True).encode()).hexdigest())
 PY
       py scripts/toolchain/recipe_digest.py aal "$platform" scripts/toolchain/build_aal.py
       ;;
+    lossprint)
+      py - "$platform" <<'PY_LOCK'
+import hashlib, json, sys
+manifest = json.load(open("toolchain/toolchain.lock.json"))
+entry = manifest["audio_authenticity"]["lossprint"]["platforms"][sys.argv[1]]
+print(hashlib.sha256(json.dumps(entry, sort_keys=True).encode()).hexdigest())
+PY_LOCK
+      hashfile scripts/toolchain/stage_lossprint.py
+      ;;
     bbt)
       hashfile Cargo.lock
       hashfile Cargo.toml
       hashfile toolchain/audio-profile.json
+      py -c 'import hashlib, json; d = json.load(open("toolchain/toolchain.lock.json")); print(hashlib.sha256(json.dumps(d["audio_authenticity"], sort_keys=True).encode()).hexdigest())'
       find src -type f -print0 | sort -z | hashfiles
       py scripts/toolchain/recipe_digest.py bbt "$platform" scripts/toolchain/build_bbt.sh
       ;;
@@ -421,6 +431,7 @@ unit_binaries_present() {
     atracdenc) [[ -x "atracdenc-dist/atracdenc$exe" && -d "atracdenc-dist/relink" ]] ;;
     aal)       [[ -x "aal-dist/atracdenc-aal$exe" ]] ;;
     bbt)       [[ -x "bbt-dist/bbt$exe" ]] ;;
+    lossprint) [[ -x "lossprint-dist/lossprint$exe" && -f "lossprint-dist/notices/lossprint/LICENSE" ]] ;;
     netmd)     [[ -f "netmd-dist/bakbeat-netmd-driver.exe" ]] ;;
   esac
 }
@@ -592,6 +603,9 @@ build_unit() {
       fi
       py scripts/toolchain/build_aal.py "${aal_args[@]}"
       ;;
+    lossprint)
+      py scripts/toolchain/stage_lossprint.py --platform "$platform" --output lossprint-dist
+      ;;
     bbt)
       bash scripts/toolchain/build_bbt.sh "$platform" bbt-dist
       ;;
@@ -625,8 +639,8 @@ build_unit() {
 configure_msvc_linker
 if [[ -n "$unit" ]]; then
   case "$unit" in
-    ffmpeg|atracdenc|aal|bbt|netmd) ;;
-    *) echo "unknown unit: $unit (expected ffmpeg, atracdenc, aal, bbt, netmd)" >&2; exit 2 ;;
+    ffmpeg|atracdenc|aal|bbt|lossprint|netmd) ;;
+    *) echo "unknown unit: $unit (expected ffmpeg, atracdenc, aal, bbt, lossprint, netmd)" >&2; exit 2 ;;
   esac
   build_unit "$unit"
   echo ""
@@ -652,6 +666,7 @@ build_unit ffmpeg
 build_unit atracdenc
 build_unit aal
 build_unit bbt
+build_unit lossprint
 if [[ "$host_os" == "windows" ]]; then
   build_unit netmd
 fi
@@ -672,6 +687,8 @@ cp -R atracdenc-dist/relink dist/relink
 cp aal-dist/atracdenc-aal* dist/
 cp -R aal-dist/notices dist/notices
 cp bbt-dist/bbt* dist/
+cp "lossprint-dist/lossprint$exe" dist/
+cp -R lossprint-dist/notices/lossprint dist/notices/
 if [[ "$host_os" == "windows" ]]; then
   cp netmd-dist/* dist/
 fi

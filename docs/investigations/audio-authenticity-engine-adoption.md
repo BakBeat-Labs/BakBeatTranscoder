@@ -84,3 +84,38 @@ The upstream main revision `712e4ade41abb015571518daa4e99d0c9b9dc494` also built
 4. **Freeze candidates before validation.** Pin exact source, model hashes, license text and accepted decode backends in the established toolchain lock and source/notice generation. Run native executable checks on Windows x64, a fresh macOS arm64 package, and a held-out set from more releases and mastering styles. Include deliberate filter-only negatives, short files, gain/dither, new encoders, native Hi-Res and SRC with residual images. Report evidence separately for lossy coding, depth padding and low-rate origin. Establish accuracy and false-positive tradeoffs on those held-out sources before setting any BakBeat verdict policy. No threshold fitting was performed here.
 
 No verified off-the-shelf commercial engine had a stronger combination of shipping rights, native targets and measured behavior than these open implementations. If additional commercial certainty is needed, the most direct inquiries are to Max Johnson about the pinned model notices and PCM input, the FlacCompagnon maintainer about feature boundaries and tested versions, and Ulrich Decker about an OEM offline detector. Such inquiries can request terms and a test build without disclosing any library content.
+
+## BBT integration verification
+
+The `bbt analyze-audio` integration replayed all 106 controlled FLAC
+specimens and the additional 0.325-second FLAC on native macOS arm64.
+The integration test used Cargo's `CARGO_BIN_EXE_bbt` in the release
+profile and selected the staged BBT binaries through
+`tests/common/mod.rs` with strict distribution mode enabled.
+The test read the existing specimens. It created no new copies in the
+media library.
+
+| Selected tool | Path relative to the BBT checkout | Version |
+| --- | --- | --- |
+| FFmpeg | `dist/ffmpeg` | `9.1-deckard-p10` |
+| ffprobe | `dist/ffprobe` | `9.1-deckard-p10` |
+| atracdenc / atracdenc-aal | `dist/atracdenc`, `dist/atracdenc-aal` | Selected for strict mode. Neither was invoked to analyze a specimen. |
+| lossprint | Bundled upstream macOS arm64 executable pinned by the toolchain lock | `1.1.0`, model `1.0` |
+
+| BBT finding | Observed results |
+| --- | --- |
+| Prior lossy encoding | 56/56 wrapped positives, including 32 AAC, 16 MP3, and 8 Opus. All 56 matched the grouped family. 0/50 generated controls flagged, including 0/8 FIR-only PCM controls. The 0.325-second FLAC returned `lossprint_input_too_short`. |
+| Expanded PCM bit depth | 8/8 exact 16-to-24-bit pads flagged, all with 16 effective bits. 0/8 dithered pads flagged, all with 24 effective bits. The eight native 16-bit CD controls measured 16 effective bits. |
+| Restricted bandwidth | 16/16 SRC files and the native filtered 96 kHz control flagged. The native broadband 96 kHz control did not flag. The other 89 specimens were at or below the 48 kHz coverage boundary. |
+
+On G01 SoXR the edge was 21,375 Hz with a −108.18 dB residual relative to
+the local passband. On G01 SWR it was 21,016 Hz and −70.73 dB. The filtered
+native 96 kHz case was 21,295 Hz and −92.55 dB. These are measurements of
+bandwidth. This replay uses two related source albums and synthetic controls.
+A Windows runtime replay remains pending.
+
+To repeat the controlled replay, use the four explicit distribution paths
+in [the strict test invocation](../testing/toolchain.md), with the bundled lossprint beside those tools, plus
+`BBT_AUTHENTICITY_SPECIMENS` pointing to the 106-file directory and optionally
+`BBT_AUTHENTICITY_SHORT_SPECIMEN`. Run
+`cargo test --locked --release --test audio_authenticity investigation_specimens -- --ignored --nocapture`.

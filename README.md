@@ -253,6 +253,20 @@ inferred from a missing measured field. `verified_at` is set only after the
 applicable contract validates successfully. Valid carried-forward artifacts are
 revalidated and count as successful `bbt verify` results.
 
+### `bbt analyze-audio`
+
+Analyze one local lossless PCM audio stream and return independent JSON
+findings for prior lossy coding, exact integer padding, and restricted
+bandwidth. The first audio stream is selected by default.
+
+```bash
+bbt analyze-audio --audio-stream 0 recording.flac
+```
+
+BBT ships the pinned lossprint executable and its embedded model.
+The command runs offline and requires no separate setup. See the
+[standalone authenticity contract](docs/contracts/BBT-Audio-Authenticity.md).
+
 ### `bbt audiobook-merge`
 
 Takes a folder of `.mp3` / `.m4a` chapter files (recursive), concatenates them

@@ -69,6 +69,9 @@ pub enum Commands {
     /// Inspect a local file's audio streams, tags, chapters, and artwork.
     InspectAudio(AudioInputArgs),
 
+    /// Measure standalone lossy, PCM padding, and bandwidth evidence as versioned JSON.
+    AnalyzeAudio(crate::audio_authenticity::AnalyzeArgs),
+
     /// Decode a single audio stream to a PCM WAV.
     Decode(DecodeArgs),
 

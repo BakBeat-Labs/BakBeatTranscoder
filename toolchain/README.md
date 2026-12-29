@@ -53,10 +53,11 @@ scripts/build.sh --no-validate        # dev only: skip strict validation
 - Units are `ffmpeg` (deckard FFmpeg, GPL-3.0-or-later, a fork of FFmpeg 9.1
   whose own modifications are LGPL-2.1-or-later, combined under GPL),
   `atracdenc` (LGPL-2.1) + libsndfile, `aal` (atracdenc-aal, LGPL-2.1-or-later),
-  `bbt` (the Rust binary, MPL-2.0), and `netmd` (Windows NetMD driver helper,
+  `bbt` (the Rust binary, MPL-2.0), `lossprint` (MIT executable and embedded
+  MIT model), and `netmd` (Windows NetMD driver helper,
   LGPL-3.0-or-later).
 - Each unit builds into its own cache directory (`ffmpeg-dist/`,
-  `atracdenc-dist/`, `aal-dist/`, `bbt-dist/`, `netmd-dist/`) and is reused when
+  `atracdenc-dist/`, `aal-dist/`, `bbt-dist/`, `lossprint-dist/`, `netmd-dist/`) and is reused when
   the locked inputs are unchanged, so a single tool can be updated without
   rebuilding the others. Cache keys are platform-scoped: build-recipe hashing
   covers only the branches of each shared build script that execute on the
@@ -83,7 +84,9 @@ scripts/build.sh --no-validate        # dev only: skip strict validation
   to that revision. From the BBT root in PowerShell, set
   `$env:BBT_FFMPEG_AUDIO_CONFIGURE = python scripts/toolchain/audio_configure.py`.
   Run the patched Deckard `scripts/build_win64_msvc.ps1 -CodecProfile BakBeat`
-  on the Windows build host. Then run BBT's `scripts/build.sh` in Git Bash
+  on the Windows build host. The BBT patch enables `astats` and the
+  `pcm_f64le` encoder for standalone PCM analysis. Rebuild the Windows
+  FFmpeg distribution when adopting the updated patch. Then run BBT's `scripts/build.sh` in Git Bash
   with `BBT_DECKARD_FFMPEG_OUT` set to that build's output directory if needed.
 - The macOS recipe injects the same [audio profile](audio-profile.json) into
   the pinned static suite and enables its existing libvorbis dependency.
@@ -97,6 +100,15 @@ scripts/build.sh --no-validate        # dev only: skip strict validation
   the corresponding-source archive, generates compliance materials, runs the
   packaged smoke test, and packages `bbt-<platform>.tar.gz` (or `.zip` on
   Windows).
+
+Standalone audio authenticity uses the staged FFmpeg and the PCM-only
+FlacCompagnon source included in BBT. The release gate checks FFmpeg's
+`astats` filter and native-precision WAV encoders. The compliance generator
+adds FlacCompagnon, FFT, lossprint, and model/dependency notices and SBOM
+entries. The release gate checks the separately bundled lossprint executable
+against its version and image digest before platform signing. The ONNX
+model is embedded in that executable. See the
+[lossprint licensing record](../docs/legal/lossprint-distribution.md).
 
 Signing and publishing are separate, local, and only when you choose:
 

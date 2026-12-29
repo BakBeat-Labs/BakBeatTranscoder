@@ -25,6 +25,9 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 symphonia = { version = "0.5", features = ["mp3", "aac", "flac", "vorbis", "wav", "ogg", "isomp4", "aiff", "all-codecs"] }
 id3 = "=1.14.0"
 
+# FFT for the pinned FlacCompagnon PCM bandwidth meter.
+rustfft = "=6.4.1"
+
 # Hashing for deterministic graph IDs and artifact verification
 sha2 = "0.10"
 hex = "0.4"

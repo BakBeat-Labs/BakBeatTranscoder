@@ -74,7 +74,7 @@ if [[ "$has_macos" -eq 0 && "$has_linux" -eq 0 && "$has_windows" -eq 0 ]]; then
 fi
 body+="
 
-Each archive contains \`bbt\`, \`ffmpeg\`, \`ffprobe\`, \`atracdenc\`, \`atracdenc-aal\`"
+Each archive contains \`bbt\`, \`ffmpeg\`, \`ffprobe\`, \`atracdenc\`, \`atracdenc-aal\`, and \`lossprint\`"
 [[ "$has_windows" -eq 1 ]] && body+=" (Windows also includes the FFmpeg DLLs, MSVC runtime DLLs, and the NetMD driver helper)"
 body+=". Extract and place all binaries and libraries in the same directory. See the README for usage."
 
@@ -95,7 +95,8 @@ body+="
 ### Bundled tools and corresponding source
 - FFmpeg / ffprobe: GPL-3.0-or-later, built from deckard-ffmpeg (fork of FFmpeg 9.1; deckard's modifications are LGPL-2.1+, combined under GPL). Full profile; x264/x265/xvid/aom enabled.
 - atracdenc: LGPL-2.1 (statically links libsndfile LGPL-2.1-or-later)
-- atracdenc-aal (AtracDEnc-AAL, ATRAC Advanced Lossless): LGPL-2.1-or-later"
+- atracdenc-aal (AtracDEnc-AAL, ATRAC Advanced Lossless): LGPL-2.1-or-later
+- lossprint executable and embedded ONNX model: MIT. See the bundled dependency notices."
 
 if [[ "$has_source" -eq 1 ]]; then
   body+="

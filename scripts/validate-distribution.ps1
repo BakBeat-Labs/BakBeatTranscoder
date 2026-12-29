@@ -3,7 +3,7 @@
 # Usage: pwsh -NoProfile -File scripts/validate-distribution.ps1 -Dist dist
 #
 # The directory must contain bbt.exe, ffmpeg.exe, ffprobe.exe, atracdenc.exe,
-# and atracdenc-aal.exe beside each other, together with the shared FFmpeg DLLs
+# atracdenc-aal.exe, and lossprint.exe beside each other, together with the shared FFmpeg DLLs
 # and the MSVC runtime DLLs recorded in the toolchain lock. BBT environment
 # overrides are cleared and PATH is restricted to the distribution plus Windows
 # system directories so executable-relative discovery and bundled DLL resolution
@@ -24,7 +24,7 @@ $DeckardVersion = $WinPlatform.ffmpeg_override.version ?? $Lock.ffmpeg.version
 $FfmpegDlls = @($WinPlatform.ffmpeg_override.shared_libraries)
 $RuntimeDlls = @($WinPlatform.msvc_runtime.libraries)
 
-foreach ($tool in @("bbt.exe", "ffmpeg.exe", "ffprobe.exe", "atracdenc.exe", "atracdenc-aal.exe", "bakbeat-netmd-driver.exe")) {
+foreach ($tool in @("bbt.exe", "ffmpeg.exe", "ffprobe.exe", "atracdenc.exe", "atracdenc-aal.exe", "lossprint.exe", "bakbeat-netmd-driver.exe")) {
     $path = Join-Path $Dist $tool
     if (-not (Test-Path $path -PathType Leaf)) {
         throw "missing executable: $path"
@@ -40,7 +40,7 @@ foreach ($dll in @($FfmpegDlls + $RuntimeDlls)) {
 
 foreach ($required in @(
     "LICENSE", "THIRD-PARTY-LICENSES", "SOURCE-OFFER.md", "GPL-3.0.txt", "LGPL-2.1.txt",
-    "LGPL-3.0.txt", "notices/AtracDEnc-AAL/THIRD-PARTY-NOTICES.txt",
+    "LGPL-3.0.txt", "BBT-PCM-ANALYSIS-NOTICES.txt", "notices/lossprint/LICENSE", "notices/lossprint/THIRD-PARTY-NOTICES.txt", "notices/AtracDEnc-AAL/THIRD-PARTY-NOTICES.txt",
     "licenses/ffmpeg/THIRD-PARTY-LICENSES", "licenses/ffmpeg/BUILD_INFO.txt",
     "licenses/msvc/Redist.txt", "checksums.sha256", "sbom.cdx.json",
     "toolchain-verification.json", "relink/atracdenc-relink-kit.zip", "relink/RELINK.md",
@@ -244,7 +244,7 @@ try {
     $revision = try { (git -C $RepoRoot rev-parse HEAD) } catch { "unavailable" }
     Write-Host "source revision: $revision"
 
-    foreach ($tool in @("bbt.exe", "ffmpeg.exe", "ffprobe.exe", "atracdenc.exe", "atracdenc-aal.exe")) {
+    foreach ($tool in @("bbt.exe", "ffmpeg.exe", "ffprobe.exe", "atracdenc.exe", "atracdenc-aal.exe", "lossprint.exe")) {
         $path = Join-Path $Dist $tool
         $hash = (Get-FileHash -Algorithm SHA256 $path).Hash.ToLowerInvariant()
         Write-Host "${tool}: $path"
@@ -329,6 +329,20 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "fixture flac generation failed" }
     & (Join-Path $Dist "ffmpeg.exe") -v error -y -i $source -ac 2 -c:a wmav2 -b:a 128k $wma
     if ($LASTEXITCODE -ne 0) { throw "fixture wma generation failed" }
+
+    $padding = Join-Path $Work "padding.flac"
+    & (Join-Path $Dist "ffmpeg.exe") -v error -y -stream_loop 2 -i $wav16 -c:a flac -sample_fmt s32 -bits_per_raw_sample 24 $padding
+    if ($LASTEXITCODE -ne 0) { throw "padded FLAC generation failed" }
+    $authOutput = & (Join-Path $Dist "bbt.exe") analyze-audio $padding
+    if ($LASTEXITCODE -ne 0) { throw "standalone audio analysis failed" }
+    $auth = $authOutput | ConvertFrom-Json
+    if ($auth.expanded_pcm_bit_depth.status -ne "evidence_detected" -or
+        $auth.expanded_pcm_bit_depth.evidence.exact_effective_bits -ne 16 -or
+        $auth.engines.lossprint.installation -ne "bundled" -or
+        $null -eq $auth.prior_lossy_encoding.evidence.transcode_probability) {
+        throw "unexpected PCM padding evidence: $authOutput"
+    }
+    Write-Host "standalone PCM padding and bundled lossprint: ok"
 
     $flacProbe = Join-Path $Work "flac.json"
     $wmaProbe = Join-Path $Work "wma.json"

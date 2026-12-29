@@ -29,5 +29,13 @@ contains together with scripts/toolchain/build_aal.py. To replace it,
 modify that source, rebuild it, and put the result beside bbt or point
 BBT_ATRACDENC_AAL_PATH at it.
 
+The PCM-only FlacCompagnon bandwidth analysis is MPL-2.0. Its adapted source
+is included in the BBT source archive under `src/audio_authenticity/flaccompagnon`.
+`BBT-PCM-ANALYSIS-NOTICES.txt` identifies its upstream revision and FFT dependencies.
+The separate lossprint executable and its embedded model are MIT. The source
+archive contains the pinned lossprint source, embedded ONNX model, and the
+locked MPL-2.0 decoder and other MPL dependency sources. See
+`notices/lossprint/THIRD-PARTY-NOTICES.txt` for attribution and license terms.
+
 No statement in this file is a legal opinion. Distribution-specific
 approval remains an owner decision where the terms are not settled.

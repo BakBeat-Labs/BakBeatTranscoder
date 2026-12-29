@@ -4,6 +4,7 @@
 
 mod aal;
 mod adapters;
+mod audio_authenticity;
 mod audio_capabilities;
 mod audio_io;
 mod audiobook_merge;
@@ -73,6 +74,7 @@ fn run(cli: Cli) -> Result<()> {
         Commands::AudiobookMerge(args) => audiobook_merge::run(args, cli.json),
         Commands::ExtractArtwork(args) => audio_io::extract_artwork(&args, cli.json),
         Commands::Thumbnail(args) => video_thumbnail::run(&args, cli.json),
+        Commands::AnalyzeAudio(args) => audio_authenticity::run(&args),
         Commands::Capabilities => {
             println!(
                 "{}",

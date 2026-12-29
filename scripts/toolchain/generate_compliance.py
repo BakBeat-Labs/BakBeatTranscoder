@@ -52,7 +52,9 @@ def copy_tree(source: Path, destination: Path) -> None:
     shutil.copytree(source, destination)
 
 
-def generate_id3_notices(output: Path, platform_name: str) -> list[dict]:
+def generate_rust_notices(
+    output: Path, platform_name: str, crate: str, filename: str, title: str, relationship: str
+) -> list[dict]:
     target = {
         "macos-arm64": "aarch64-apple-darwin",
         "linux-x86_64": "x86_64-unknown-linux-gnu",
@@ -64,12 +66,12 @@ def generate_id3_notices(output: Path, platform_name: str) -> list[dict]:
         cwd=root,
     ))
     selected = subprocess.check_output(
-        ["cargo", "tree", "--locked", "--offline", "--package", "id3", "--edges", "normal",
+        ["cargo", "tree", "--locked", "--offline", "--package", crate, "--edges", "normal",
          "--target", target, "--prefix", "none", "--no-dedupe", "--format", "{p}"],
         cwd=root, text=True,
     )
     packages = {f'{p["name"]} v{p["version"]}': p for p in metadata["packages"]}
-    notices = ["BBT ID3 decoder and its linked dependencies", ""]
+    notices = [title, ""]
     components = []
     for identifier in sorted(set(selected.splitlines())):
         package = packages[identifier]
@@ -85,9 +87,65 @@ def generate_id3_notices(output: Path, platform_name: str) -> list[dict]:
             "type": "library", "name": package["name"], "version": package["version"],
             "purl": f'pkg:cargo/{package["name"]}@{package["version"]}',
             "licenses": [{"expression": package["license"]}],
-            "properties": [{"name": "relationship", "value": "linked into bbt for DSDIFF metadata"}],
+            "properties": [{"name": "relationship", "value": relationship}],
         })
-    (output / "BBT-ID3-NOTICES.txt").write_text("\n".join(notices), encoding="utf-8")
+    (output / filename).write_text("\n".join(notices), encoding="utf-8")
+    return components
+
+
+def generate_lossprint_notices(output: Path, platform: str, entry: dict) -> list[dict]:
+    root = Path(__file__).resolve().parents[2]
+    catalog = root / entry["dependency_notices"]
+    if sha256(catalog) != entry["dependency_notices_sha256"]:
+        raise SystemExit("lossprint notice catalogue differs from the lock")
+    data = json.loads(catalog.read_text(encoding="utf-8"))
+    packages = [pkg for pkg in data["packages"] if platform in pkg["platforms"]]
+    if not packages:
+        raise SystemExit(f"no lossprint dependency notices for {platform}")
+    model = entry["model"]
+    notices = [
+        f'lossprint {entry["version"]} by Max Johnson', f'{entry["source"]} at {entry["revision"]}',
+        "", f'Embedded lossprint ONNX model v{model["version"]}, published by Max Johnson (maxdj).',
+        f'Model license: {model["license"]} (pinned upstream model card).', model["notice_source"],
+        f'Model SHA-256: {model["sha256"]}.', "",
+        "The model and CLI use the MIT terms. The upstream copyright notice",
+        "and MIT text appear below with the lossprint package.", "",
+        "Locked CLI dependency notices (normal and build closure)", "",
+    ]
+    used_texts = {}
+    components = [{
+        "type": "file", "name": "lossprint ONNX model", "version": model["version"],
+        "hashes": [{"alg": "SHA-256", "content": model["sha256"]}],
+        "licenses": [{"expression": model["license"]}],
+        "properties": [{"name": "source", "value": model["source"]}],
+    }]
+    for package in packages:
+        name, version = package["package"].split("@", 1)
+        notices.extend([package["package"], f'SPDX: {package["license"]}'])
+        for filename, digest in sorted(package["notices"].items()):
+            if digest not in used_texts:
+                text = data["texts"][digest]
+                if hashlib.sha256(text.encode()).hexdigest() != digest:
+                    raise SystemExit(f"invalid lossprint license text for {name}")
+                used_texts[digest] = len(used_texts) + 1
+            notices.append(f'  License text {used_texts[digest]} ({filename})')
+        notices.append("")
+        properties = [{"name": "relationship", "value": "in the locked lossprint CLI build closure"}]
+        if name == "lossprint":
+            properties.extend([
+                {"name": "source", "value": entry["source"]},
+                {"name": "revision", "value": entry["revision"]},
+            ])
+        components.append({
+            "type": "application" if name == "lossprint" else "library",
+            "name": name, "version": version, "purl": f"pkg:cargo/{name}@{version}",
+            "licenses": [{"expression": package["license"]}], "properties": properties,
+        })
+    for digest, number in used_texts.items():
+        notices.extend([f"License text {number}", "", data["texts"][digest], ""])
+    destination = output / "notices" / "lossprint"
+    destination.mkdir(parents=True, exist_ok=True)
+    (destination / "THIRD-PARTY-NOTICES.txt").write_text("\n".join(notices), encoding="utf-8")
     return components
 
 
@@ -108,7 +166,26 @@ def main() -> int:
     ffmpeg_dependencies = resolve_ffmpeg_dependencies(manifest, args.platform)
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
-    id3_components = generate_id3_notices(output, args.platform)
+    id3_components = generate_rust_notices(
+        output, args.platform, "id3", "BBT-ID3-NOTICES.txt",
+        "BBT ID3 decoder and its linked dependencies", "linked into bbt for DSDIFF metadata",
+    )
+    lossprint_components = generate_lossprint_notices(output, args.platform, manifest["audio_authenticity"]["lossprint"])
+    authenticity = manifest["audio_authenticity"]["flaccompagnon_pcm"]
+    rate_components = generate_rust_notices(
+        output, args.platform, f'rustfft@{authenticity["rustfft"]}', "BBT-PCM-ANALYSIS-NOTICES.txt",
+        f'FlacCompagnon PCM-only analysis, {authenticity["source"]} at {authenticity["revision"]} '
+        f'({authenticity["license"]}). See the bundled MPL-2.0 text and BBT source offer. '
+        'Linked Rust dependencies follow.',
+        "linked into bbt for standalone PCM bandwidth evidence",
+    )
+    rate_components.append({
+        "type": "library",
+        "name": "FlacCompagnon PCM bandwidth analysis",
+        "version": authenticity["revision"],
+        "licenses": [{"expression": authenticity["license"]}],
+        "properties": [{"name": "source", "value": authenticity["source"]}],
+    })
 
     manifest_path = Path(args.manifest)
     license_candidates = []
@@ -301,6 +378,12 @@ def main() -> int:
             "",
             "PART 3 - SOURCE AND RELINKING MATERIALS",
             "---------------------------------------",
+            "The pinned FlacCompagnon PCM source and its FFT dependencies are documented in",
+            "BBT-PCM-ANALYSIS-NOTICES.txt.",
+            "Lossprint 1.1.0 is a separate MIT executable containing the MIT v1.0 ONNX model.",
+            "Its exact model identification and dependency notices are in",
+            "notices/lossprint/THIRD-PARTY-NOTICES.txt.",
+            "",
             "See SOURCE-OFFER.md and the corresponding source archive produced by",
             "scripts/toolchain/fetch_sources.py for the exact source revisions,",
             "patches, configure lines, and build scripts.",
@@ -383,6 +466,14 @@ def main() -> int:
             "",
         ]
     )
+    source_offer.extend([
+        "The MPL-2.0 PCM-only FlacCompagnon source is part of the BBT source",
+        "archive under src/audio_authenticity/flaccompagnon. See",
+        "BBT-PCM-ANALYSIS-NOTICES.txt for the upstream revision and FFT dependencies.",
+        "The source archive contains the pinned lossprint source, MIT ONNX model,",
+        "and checksum-verified source crates for its linked MPL-2.0 dependencies.",
+        "",
+    ])
     (output / "SOURCE-OFFER.md").write_text("\n".join(source_offer))
 
     components = []
@@ -472,6 +563,8 @@ def main() -> int:
             }
         )
     components.extend(id3_components)
+    components.extend(rate_components)
+    components.extend(lossprint_components)
     bom = {
         "bomFormat": "CycloneDX",
         "specVersion": "1.5",
