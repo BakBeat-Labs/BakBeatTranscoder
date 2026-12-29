@@ -218,6 +218,8 @@ pub struct InspectionDetails {
     #[serde(default)]
     pub container_tags: BTreeMap<String, String>,
     #[serde(default)]
+    pub embedded_lyrics: Vec<crate::lyrics::EmbeddedLyrics>,
+    #[serde(default)]
     pub artwork: Vec<ArtworkStream>,
     #[serde(default)]
     pub chapters: Vec<InspectionChapter>,
@@ -488,6 +490,15 @@ impl AudioInfo {
                 }
             }
         }
+        crate::lyrics::inspect(
+            &self.path,
+            self.detected_container.as_deref(),
+            &self.details.container_tags,
+            self.audio_streams
+                .iter()
+                .map(|stream| (stream.index, &stream.tags)),
+            &mut self.details.embedded_lyrics,
+        );
         self.add_presence_only_artwork();
     }
 
@@ -513,6 +524,27 @@ impl AudioInfo {
 }
 
 // ── MediaInfo helpers ─────────────────────────────────────────────────────────
+
+impl VideoInfo {
+    fn finish_inspection(&mut self) {
+        add_mp4_stream_details(
+            &self.path,
+            self.detected_container.as_deref(),
+            &mut self.audio_streams,
+        );
+        let streams = self.audio_streams.iter().map(|stream| (stream.index, &stream.tags))
+            .chain(
+                self.video_streams.iter().map(|stream| (stream.index, &stream.tags))
+            );
+        crate::lyrics::inspect(
+            &self.path,
+            self.detected_container.as_deref(),
+            &self.details.container_tags,
+            streams,
+            &mut self.details.embedded_lyrics,
+        );
+    }
+}
 
 impl MediaInfo {
     /// Whether this file already matches the requested target format.
@@ -716,7 +748,9 @@ pub fn probe_media(path: &Path) -> Result<MediaInfo> {
 
 pub fn inspect_media(path: &Path) -> Result<MediaInfo> {
     if let Some(container @ ("dsf" | "dsdiff")) = detect_container(path) {
-        return inspect_dsd_file(path, container, &[]).map(MediaInfo::Audio);
+        let mut audio = inspect_dsd_file(path, container, &[])?;
+        audio.finish_inspection();
+        return Ok(MediaInfo::Audio(audio));
     }
     let mut info = probe_media(path).or_else(|error| {
         // A video container need not have a recognized video extension.
@@ -740,11 +774,7 @@ pub fn inspect_media(path: &Path) -> Result<MediaInfo> {
                 if let Ok(json) = run_ffprobe_json(path) {
                     if has_real_video_stream(&json) {
                         let mut video = video_info_with_duration(path, &json)?;
-                        add_mp4_stream_details(
-                            path,
-                            video.detected_container.as_deref(),
-                            &mut video.audio_streams,
-                        );
+                        video.finish_inspection();
                         return Ok(MediaInfo::Video(video));
                     }
                     if native_only {
@@ -759,13 +789,7 @@ pub fn inspect_media(path: &Path) -> Result<MediaInfo> {
             }
             audio.finish_inspection();
         }
-        MediaInfo::Video(video) => {
-            add_mp4_stream_details(
-                path,
-                video.detected_container.as_deref(),
-                &mut video.audio_streams,
-            );
-        }
+        MediaInfo::Video(video) => video.finish_inspection(),
     }
     Ok(info)
 }
@@ -1727,8 +1751,12 @@ fn probe_dsd_file(
     let json = run_ffprobe_json_with_options(path, &options)?;
     let mut audio = parse_ffprobe_dsd(path, container, &json)?;
     if container == "dsdiff" {
-        let metadata = dsdiff::read(path)
-            .with_context(|| format!("reading DSDIFF metadata in {}", path.display()))?;
+        let metadata = if public_details {
+            dsdiff::read_for_inspection(path, &mut audio.details.embedded_lyrics)
+        } else {
+            dsdiff::read(path)
+        }
+        .with_context(|| format!("reading DSDIFF metadata in {}", path.display()))?;
         if audio.duration_secs.is_none() {
             let bit_rate = audio
                 .audio_bitrates
@@ -2038,6 +2066,7 @@ fn inspection_details(
         artwork,
         chapters,
         other_streams,
+        embedded_lyrics: Vec::new(),
     }
 }
 

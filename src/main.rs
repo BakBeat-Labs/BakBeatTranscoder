@@ -16,6 +16,7 @@ mod executor;
 mod gapless;
 mod graph;
 mod id3_metadata;
+mod lyrics;
 mod mp4_aac;
 mod planner;
 mod probe;

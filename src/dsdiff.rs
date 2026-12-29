@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, ensure, Context, Result};
 use id3::frame::{Chapter, Picture, PictureType};
-use id3::{Tag, TagLike};
+use id3::Tag;
 
 #[derive(Default)]
 pub struct Metadata {
@@ -77,6 +77,20 @@ impl Chunk {
 }
 
 pub fn read(path: &Path) -> Result<Metadata> {
+    read_metadata(path, None)
+}
+
+pub(crate) fn read_for_inspection(
+    path: &Path,
+    lyrics: &mut Vec<crate::lyrics::EmbeddedLyrics>,
+) -> Result<Metadata> {
+    read_metadata(path, Some(lyrics))
+}
+
+fn read_metadata(
+    path: &Path,
+    mut lyrics: Option<&mut Vec<crate::lyrics::EmbeddedLyrics>>,
+) -> Result<Metadata> {
     let mut file = File::open(path)?;
     let mut header = [0; 16];
     file.read_exact(&mut header)?;
@@ -100,7 +114,12 @@ pub fn read(path: &Path) -> Result<Metadata> {
     while offset < end {
         let chunk = Chunk::read(&mut file, offset, end)?;
         match &chunk.id {
-            b"ID3 " | b"id3 " => top_level.append_id3(&mut file, &chunk),
+            b"ID3 " | b"id3 " => {
+                if let Some(entries) = lyrics.as_deref_mut() {
+                    crate::lyrics::read_id3_chunk(&mut file, chunk.payload.clone(), entries);
+                }
+                top_level.append_id3(&mut file, &chunk);
+            }
             b"PROP" if chunk.payload.end - chunk.payload.start >= 4 => {
                 let mut kind = [0; 4];
                 file.read_exact(&mut kind)?;
@@ -109,7 +128,16 @@ pub fn read(path: &Path) -> Result<Metadata> {
                     while child_offset < chunk.payload.end {
                         let child = Chunk::read(&mut file, child_offset, chunk.payload.end)?;
                         match &child.id {
-                            b"ID3 " | b"id3 " => properties.append_id3(&mut file, &child),
+                            b"ID3 " | b"id3 " => {
+                                if let Some(entries) = lyrics.as_deref_mut() {
+                                    crate::lyrics::read_id3_chunk(
+                                        &mut file,
+                                        child.payload.clone(),
+                                        entries,
+                                    );
+                                }
+                                properties.append_id3(&mut file, &child);
+                            }
                             b"CHNL" => {
                                 result.channel_ids =
                                     read_channel_ids(&mut file, &child).unwrap_or_default();

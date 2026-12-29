@@ -195,6 +195,7 @@ pub fn inspect(source: &AudioInputArgs) -> Result<()> {
         json!({
             "schema_version": 1, "summary": summary, "audio_streams": summary.audio_streams,
             "artwork": summary.details.artwork, "chapters": summary.details.chapters,
+            "embedded_lyrics": summary.details.embedded_lyrics,
         })
     );
     Ok(())

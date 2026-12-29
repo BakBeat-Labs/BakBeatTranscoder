@@ -12,7 +12,7 @@ sample width, such as 32-bit floating-point PCM. Video results retain `video_str
 both result types expose `audio_streams`.
 
 `bbt inspect-audio <file>` retains the version 1 envelope with `summary`,
-`audio_streams`, `artwork`, and `chapters`. Its arrays also appear inside
+`audio_streams`, `artwork`, `chapters`, and `embedded_lyrics`. Its arrays also appear inside
 `summary` and use the same stream and metadata types as `probe`.
 `inspect-audio` honors explicit raw input parameters. The native reader can
 supply different measurements for `probe`, especially the legacy file duration,
@@ -26,6 +26,7 @@ bit depth, and bitrate. Use the stream array for track-specific properties.
 | Video stream | Stream index, codec, profile and level when known, geometry, pixel format, bit depth, aspect ratios, duration, bitrate, exact reported average and nominal frame-rate ratios, color descriptors, field order, and display rotation in degrees when reported. The legacy floating-point `frame_rate` remains the nominal-rate projection. |
 | File metadata | Normalized `tags` and separate `container_tags` with source key spelling where the backend supplies them. |
 | Audio and video streams | Stream tags retain backend key spelling. Disposition flags are booleans keyed by name. Stream indices refer to container stream indices exposed by the demuxer. Array positions can differ when the file interleaves other stream types. |
+| Embedded lyrics | Independent text and synchronized entries with source identity and native timing where available. |
 | Artwork | Attached pictures with stream index, codec, and dimensions where known. A presence-only record has a null index. |
 | Chapters | Start and end times in seconds, title, and chapter tags where available. |
 | Other streams | Index, kind, codec, duration, disposition, and tags for auxiliary tracks such as subtitles, data, and attachments. |
@@ -49,6 +50,55 @@ recognized entries in that category. `stream_inventory_complete: false`
 means only the native audio track inventory was available. A true value
 indicates that BBT has the stream inventory from the selected backend. It
 does not certify complete metadata or valid media payloads.
+
+## Embedded lyrics
+
+Both inspection commands emit an `embedded_lyrics` array. In `probe --json`
+it is a root property. In `inspect-audio` it appears in the version 1 envelope
+and in `summary`. An empty array means inspection found no supported lyrics
+entries. The legacy `tags.lyrics` field and format-specific legacy keys such
+as `tags["lyrics-eng"]` retain their existing backend behavior.
+
+Each entry has a `source.mechanism` and `source.field` identifying the tag key
+or frame. Depending on the source, it can also have `source.namespace`,
+`source.name` for a user-defined item, `source.locale` for a raw MP4 locale or
+QuickTime language code, or `source.stream_index` for a demuxer stream tag.
+For Ogg comments, `source.ogg_serial` and `source.ogg_stream_offset` identify
+the logical stream by its serial number and the byte offset of its first page.
+ID3 USLT and SYLT entries also carry the original `language` and
+`description`, including an empty descriptor when stored.
+
+- `kind: "text"` carries `text` as decoded from the embedded field, preserving
+  Unicode, line endings, and any inline LRC timestamps or directives.
+- `kind: "synchronized"` carries the original ID3 `content_type` byte and
+  `cues`, each with a `text` fragment and its integer `timestamp`.
+  `timing.format_code` retains the original timestamp format byte.
+  Format 1 uses `unit: "mpeg_frames"` and format 2 uses
+  `unit: "milliseconds"`. Both use `reference: "file_start"`, which denotes
+  an absolute position from the start of the file's audio timeline. Reserved
+  format codes retain their raw timestamps with `unit` and `reference` set
+  to `"unknown"`.
+
+BBT preserves cue order and independent entries, including conflicting
+frames with the same language and descriptor, repeated fields and identical
+values. Array order conveys no preference. Frame counts remain on their
+source clock. Text containing LRC remains verbatim, including its timing
+syntax. The structured inventory does not create sidecars or associate
+lyrics with a catalog.
+
+| Mechanism | Supported source fields |
+| --- | --- |
+| `id3v2` | ID3v2.2 `ULT` and `SLT`, ID3v2.3/v2.4 `USLT` and `SYLT`, and lyric-named user-defined text (`TXX` or `TXXX`). Includes leading tags on elementary audio, appended v2.4 tags with discoverable footers, DSF's metadata-pointer tag, WAVE and AIFF ID3 chunks, DSDIFF root and sound-property ID3 chunks, and OMA/EA3 tags. |
+| `vorbis_comment` | Lyric-named fields in native FLAC and Ogg comment headers. Ogg scanning covers Vorbis, Opus, FLAC, Speex and Theora logical streams, including chained streams. |
+| `mp4` | ISO BMFF/QuickTime `©lyr` text values, lyric-named `----` freeform items, lyric keys in `mdta`, and UTF-8 `udta/©lyr` strings. |
+| `ape` | Text items in APE tags, including separate values within a NUL-delimited APEv2 text item. Recognizes ordinary leading headers and trailing footers, including tags before ID3v1. |
+| `demuxer_tag` | Best-effort lyrics text where inspection has only the backend's container or stream tag dictionaries, including ASF's `WM/Lyrics` when exposed. |
+
+For free-form text fields, lyric names are matched case-insensitively against
+`LYRICS`, `LYRIC`, `UNSYNCEDLYRICS`, `UNSYNCED LYRICS`, `SYNCEDLYRICS`, and
+`SYNCED LYRICS`. MP4 also recognizes the `com.apple.quicktime.lyrics` key.
+See the [embedded lyrics investigation](../investigations/embedded-lyrics-inspection.md)
+for verification and remaining coverage limits.
 
 ## Format-specific properties
 
